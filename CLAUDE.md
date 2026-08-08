@@ -20,6 +20,15 @@ LMG-Branding (orange `--orange` / blau `--blue`).
   Spielcode `must-revalidate`). ⚠️ Das Schema erlaubt in einem Header-Eintrag NUR
   `source`/`headers`/`has`/`missing` – ein `comment`-Schlüssel lässt den Deploy scheitern.
 - `.claude/launch.json` – Preview: `npx serve -l 8642` (Name `lmg-space-program`). Eintrag `lmgsongrodeo` gehört dem User – nicht anfassen.
+- ⚠️⚠️ **`HSPchangelog.md` – JEDE Änderung ab dem 8.8.2026 dort eintragen.** Es gibt
+  eine zweite, englische und schulneutrale Fassung des Spiels (»Herbal Space
+  Program«, HSP), die auf dem Stand vom 7.8.2026 steht. Die Entwicklung läuft hier
+  weiter; alle paar Wochen zieht Simon HSP nach. Der Changelog ist die Übergabe-
+  Liste dafür: Symptom, Ursache, konkreter Code, gemessene Zahlen – so, dass HSP
+  sich damit ohne diese Sitzung fixen lässt. ⚠️ Übernommen wird **Logik und
+  Zahlen**, nicht der Wortlaut (HSP hat eigene Namen und englische Oberfläche).
+  Wenn Simon sagt, HSP sei aktualisiert, wird die Datei **geleert** und fängt
+  wieder bei null an.
 
 ## Optionen & Grafikstufen (`Settings` / `GFX_PRESETS` / `applyGraphics`)
 Screen `#options` (Hauptmenü »⚙️ Optionen«, im VAB **und im FLUG** der ⚙️-Knopf), gerendert
@@ -1191,6 +1200,92 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
     ist zusätzlich auf 0,35 s gedrosselt (`b._mbT`).
   - ⚠️ **Kein Regressionsfehler der Teile-Umstellung** (Ø-Leiter/Trennerhöhen): mit den ALTEN
     Teile-Werten nachgestellt kam derselbe Burn-Start heraus (30 481 statt 30 462 m).
+- ⚠️⚠️ **…und die Bremsstrecke selbst rechnet den LUFTWIDERSTAND mit (`brakeDist`,
+  August 2026).** Die ballistische Vorausrechnung oben war nur die halbe Miete: Sie
+  bewertete jeden Punkt weiterhin mit `v²/(2·a_net)`, also OHNE Luft. Beim
+  Wiedereintritt bremst die Luft aber ein Vielfaches des Triebwerks – nachgemessen
+  an einer 2×XL-Stufe (13,9 t, cdA 13 m²) bei 2500 m/s in 20 km Höhe: **99 m/s²
+  Luft gegen 38 m/s² Schub**. Bei einem steilen Aufstieg (hohe Apoapsis) fand die
+  Rechnung deshalb auf der GANZEN Restbahn keinen Punkt mehr, an dem es noch passt,
+  zündete in **123 km Höhe** und der Booster schlug mit 0 % Sprit auf (Bug-Report
+  Simon: »wenn die Apoapsis zu hoch ist, verbrennt er den Sprit zu früh und crasht«).
+  - `brakeDist(v, alt, aNet, m, cdA)` integriert über die **HÖHE**
+    (`d(v²)/dh = 2·(a_net + ½·ρ(h)·cdA/m·v²)`) – die Luft wird beim Bremsen ja immer
+    DICHTER. Eine geschlossene Formel mit dem ρ des Startpunkts war als erster
+    Versuch noch so pessimistisch, dass eine schwere 4×XL-Stufe weiterhin bei 120 km
+    zündete.
+  - ⚠️⚠️ **`Infinity` ist KEIN Zündbefehl**, sondern »von hier aus reicht selbst
+    Vollschub nicht«. Der Aufrufer läuft die ballistische Bahn weiter ab und fragt
+    tiefer erneut – genau das ist der Unterschied zwischen »ich kann nicht bremsen«
+    und »ich muss noch nicht bremsen«.
+  - ⚠️ Schrittweite grob (h/18, geklemmt 25…2500 m), ρ am OBEREN Ende jedes Schritts
+    abgetastet, Masse konstant: alle drei Vereinfachungen zeigen in die SICHERE
+    Richtung (zu früh zünden = harte Landung, zu spät = Krater).
+  - ⚠️ Die **billige Vorprüfung** im `coast`-Zweig bleibt bewusst ohne
+    Luftwiderstand. Sie ist dadurch immer großzügiger als das echte Kriterium und
+    blockiert nie eine nötige Zündung – die teure Vorausrechnung entscheidet.
+  - A/B gemessen (identische Flüge, alte gegen neue Formel): **Superheavy-Catch
+    bitgenau unverändert** (183/176 m Burn-Start, 10 m Abstand – bei seinem TWR ist
+    die Luft neben dem Schub egal) · 2×L Droneship 24 % 345 → 315 m (10 → 9 m) ·
+    2×L RTLS 32 % 385 → 323 m (6 → 5 m) · 2×L RTLS 26 % 306 → 278 m (1 → 1 m) ·
+    **2×XL Trennung 80 km/2500 m/s: 123 251 m → 410 m, Crash 491 km → 8 m** ·
+    **2×XL 100 km/2200 m/s: 112 659 m → 680 m, Crash 299 km → 22 m**.
+    Sweep über 54 synthetische Trennzustände: vorher 1 Crash, nachher **0**.
+- ⚠️⚠️ **`predictImpactRel` braucht eine HÖHENABHÄNGIGE Schrittweite (`ballisticDt`)
+  – sonst fällt der Boostback KOMPLETT aus.** Die Funktion rechnete mit fest 2 s und
+  brach nach 700 Schritten (= 1400 s) ab. Ein steil geflogener Aufstieg wirft die
+  Erststufe aber auf einen Bogen mit **1036 km Scheitelhöhe und 2270 s Flugzeit** –
+  sie erreichte den Boden nie und lieferte `null`. Und bei `null` bricht der
+  Boostback-Zweig ab (`if(!err || …) → coast`): Der Booster behielt seine ganze
+  Downrange-Fahrt und ging **491 km entfernt** nieder. Das war der eigentliche Grund
+  für »RTLS landet nie auf dem X, sondern im Nichts« (Bug-Report Simon).
+  - `ballisticDt(alt)` = `alt > 120000 ? min(24, alt/12000) : (alt > 25000 ? 2 : 0.6)`,
+    Schleife auf 900 Schritte. Der 1036-km-Bogen braucht damit ~240 statt 1168.
+  - ⚠️ **Unter 120 km ändert sich exakt nichts** – nachgemessen liefert alt/neu am
+    Standardprofil denselben Aufschlagpunkt auf **0,000000 m**. Oben ist die Bahn
+    eine glatte Ellipse ohne Luft, große Schritte kosten dort kaum Genauigkeit
+    (semi-impliziter Euler = symplektisch, keine Energiedrift). Gegen eine
+    0,25-s-Referenz: 11,2 km auf 516 km Strecke (2,2 %) – und der Boostback-Regler
+    rechnet ohnehin laufend neu (Endgenauigkeit der Landung 8 m).
+  - **Sicherheitsnetz** im Boostback, falls doch einmal `null` (fast orbitale
+    Stufe): Statt still auf `coast` zu fallen, brennt der Autopilot mit VOLLGAS
+    gegen den waagerechten Anteil der eigenen Geschwindigkeit (`hard`-Zweig). Keine
+    Vorhersage heißt »VIEL zu weit«, nicht »fertig«. ⚠️ `hard` misst eine
+    GESCHWINDIGKEIT, keine Strecke – `errLen/BB_ERR_REF` wäre dort ein Zufallswert.
+- ⚠️⚠️ **DER STARTPLATZ MUSS IM BOOSTER-FENSTER SICHTBAR BLEIBEN.** In `frame()`
+  stand `padGroup.visible = !this.map && alt < 25000` – und `alt` ist die Höhe des
+  SCHIFFS, das beim Booster-Anflug längst im Orbit steht. Landing Zone »LZ-1«,
+  Mechazilla-Turm und die ganze Rampe waren damit **gar nicht gezeichnet**: Der
+  Booster setzte optisch auf leerer Wiese auf, obwohl er die Plattform gemessen auf
+  1–22 m genau trifft, und der Superheavy hing scheinbar frei in der Luft, während
+  Meldung und Erstattung einen Catch meldeten (Bug-Report Simon: »landet nie auf dem
+  X« / »wird nicht gecatcht in der Cam – Geld passt, nur die Optik nicht«).
+  Fürs Droneship war genau dieser Fall ein paar Zeilen darüber längst behandelt.
+  Jetzt: `padForBooster || (!this.map && alt<25000)`, mit derselben 4-Sekunden-
+  Nachlaufzeit wie beim Droneship. ⚠️ Auch bei offener KARTE sichtbar lassen – beim
+  Booster-Anflug hat man fast immer die Karte offen, und die PiP rendert dieselbe
+  Szene; in der Karte selbst ist die Rampe weit unter einem Pixel.
+- ⚠️⚠️ **Mechazilla-Arme: das VORZEICHEN der Drehung (`mzArmAngle`).** Sie drehten
+  mit `rotation.y = side*winkel` nach INNEN und kreuzten sich hinter der
+  Mittelachse. Nachgemessen im Rampen-Mesh: Gelenk des +X-Arms bei x = +5,2, seine
+  Spitze bei **x = −10,5** – die beiden Arme lagen wie eine geschlossene Schere
+  übereinander, 6 m auseinander, während der Booster 14 m dick ist. Der Fangpunkt
+  stand außerdem bei z = 20 (fast am Turmfuß), die Arme zeigten bei z ≈ 14 daneben
+  ins Leere. Auffällig wurde das erst, seit die Rampe im Booster-Fenster überhaupt
+  gezeichnet wird (s. o.).
+  - EINE Quelle für Mesh UND Physik, neben `padHasCatchTower`: `MZ_TOWER_Z` ·
+    `MZ_PIV_X/Y/Z` · `MZ_ARM_L` · `MZ_CATCH_Z` (10,5) · `MZ_CLAMP_X` (9,2) ·
+    `MZ_OPEN`. `MZ_FOLD` folgt aus der Geometrie
+    (`atan2(CLAMP_X−PIV_X, PIV_Z−CATCH_Z)`), `mzArmAngle(side, fold)` liefert
+    `−side·(…)`. Benutzt von `buildPad`, `frame()` (Schließ-Animation),
+    `Flight.start` (`catchLocal = padLocal + north·(−MZ_CATCH_Z)`) und `stage()`
+    (`catchAlt` aus `MZ_PIV_Y`).
+  - Dazu ein **oranges Klemmpolster** auf der Innenseite bei `z = −MZ_CATCH_D`.
+    Ohne es schweben zwei nackte Balken neben dem Booster – erst daran sieht man,
+    WOMIT der Turm ihn hält.
+  - Nachgemessen, Arme geschlossen: Gelenk ±5,2 → Arm-Mitte ±8,5 → Spitze ±11,4
+    (kein Kreuzen mehr), Klemmpolster ±7,2 bei z = 10 und damit genau auf der
+    Mantelfläche des Ø-14-Boosters. Offen: ~28 m Durchlass.
 - ⚠️⚠️ **EIN DRONESHIP KANN NICHT AN LAND LIEGEN – und die Suche darf nur so weit gehen, wie
   der Booster STEUERN kann.** Zwei Fehler in einem, beide erst sichtbar, seit der Landing Burn
   nicht mehr viel zu früh zündet (vorher vernichtete er die Downrange-Fahrt schon in 30–44 km
@@ -1243,6 +1338,27 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
     `missed`, 20,8 km · **10 %** → `missed`, 49,9 km; der Booster ist in allen
     Landing-Burn-Frames im Bild. Die Mechazilla-Arme schnappen weiterhin nur bei
     `state==="caught"` zu, bleiben bei einer Notlandung also offen.
+- **🔵 Booster-Bahn in der KARTE (`Flight.boostTrajLine` / `traceBooster`, August 2026,
+  Wunsch Simon):** Solange der Autopilot läuft, zeichnet die Karte die ballistische
+  Restbahn der Erststufe als **cyanes Band** (0x35d6ff) – bewusst weit weg von Orange
+  (eigene Bahn), Grün (Planbahn) und Magenta (Bahn des Reiseziels): Beim Rückflug
+  liegen die eigene und die Booster-Bahn dicht beieinander, und dann muss man auf
+  einen Blick sehen, welche welche ist.
+  - Gerechnet wird **ballistisch** (Schwerkraft + Luftwiderstand, KEIN Schub) mit
+    derselben Rechnung wie `predictImpactRel` (Schrittweite aus `ballisticDt`,
+    300 Punkte). Sie beantwortet die Frage, die man in der Karte wirklich hat:
+    *Wohin fällt das Ding gerade?* Boostback- und Landing-Burn biegen sie sichtbar
+    zurück – genau das macht das Zusehen interessant.
+  - ⚠️ Integriert wird im LEIBNIZ-Frame und um Leibniz' Position von JETZT gezeichnet
+    (wie `anchorFor` bei der Schiffsbahn), Scheitel wie überall relativ zu
+    `Flight.pos` (der große Anteil steckt in `line.position`).
+  - ⚠️ `put`/`finish` aus `traceOrbit` sind dafür als Methoden **`trajPut`/`trajFinish`**
+    herausgezogen – EINE Quelle für alle drei Bänder.
+  - Ausblenden in `toggleMap()` (der `if(!this.map)`-Zweig) **und** in `start()`:
+    `traceBooster` läuft nur über `predict()`, also nur bei offener Karte, und würde
+    die Linie des letzten Flugs sonst nie zurücksetzen.
+  - Kosten gemessen: **0,02 ms je `predict()`** (das selbst 4,4 ms braucht), ohne
+    Booster exakt 0.
 - **Booster-Cam:** 380×230, Landing Burn/caught zoomt auf `min(420, 130+0.9·vrel)` raus (geglättet via `b.camDist`, flacher Winkel 0.07) – Cinematic-Shot. Neue States boostback/caught im Label.
   - ⚠️ **Beim Landing Burn gehört das ZIEL mit ins Bild.** Die Kamera blickt dann nicht mehr auf die Booster-Mitte, sondern auf `lerp(booster, b.tgt, 0.55)`, und der Abstand wächst auf mindestens `Abstand·1,25 + 50` (50° Bildhöhe ⇒ Spanne/0,93, plus Rand), gedeckelt bei 600. Vorher lag die Barge bei 204 m Resthöhe knapp UNTER dem Bildrand: Man sah eine Rakete über leerem Wasser schweben, und im nächsten Moment stand sie – genau der Moment, für den das Fenster da ist, fiel heraus. Gilt genauso für LZ und Mechazilla-Arme.
   - ⚠️⚠️ **…aber NUR, solange das Ziel auch hineinpasst** (`f = 1 − clamp((Abstand−260)/260)`, blendet die Ziel-Einrahmung über 260 → 520 m aus). Der 600er-Deckel trägt bei 50° Bildhöhe rund **440 m** Spanne; wer zu spät trennt, landet aber kilometerweit daneben. Dann schaute die Kamera auf einen Punkt weit VOR dem Booster: leerer Boden, Rakete außerhalb des Bildes, während die Statuszeile »LANDING BURN · Höhe 12 m« meldete (Bug-Report Simon mit Screenshot). Nachgerechnet für den gemessenen Fall (Ziel 28,1 km weg): Blickpunkt 15,4 km vor dem Booster, Winkel Booster↔Kameraachse **87,8°** bei 37,7° halbem Öffnungswinkel – der Booster war also wirklich draußen, kein Auflösungsproblem. Verifiziert über die echte Frustum-Prüfung: Fehlanflug 28 km → 5/5 Landing-Burn-Frames zeigen den Booster (camDist 144–147 m); Normalanflug → 3/3 Frames zeigen **Booster UND Ziel** (camDist 202–210 m), also unverändert der alte Cinematic-Shot.

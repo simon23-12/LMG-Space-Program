@@ -1519,6 +1519,64 @@ function boosterReserve(site){ return site==="rtls" ? BOOSTER_RESERVE.rtls : BOO
    damit der Aufschlagpunkt zwischen zwei Rechenschritten nicht über das Ziel
    hinausspringt. */
 const BB_ERR_REF = 25000, BB_NEAR = 30000, BB_STOP_CATCH = 150, BB_STOP_LZ = 500;
+/* ---------- Bremsstrecke MIT Luftwiderstand (Booster-Landung) ----------
+   ⚠️⚠️ Die Schulformel `s = v²/(2·a)` unterschlägt ausgerechnet den Effekt, der
+   einen Booster überhaupt erst landbar macht: Beim Wiedereintritt bremst die
+   LUFT ein Vielfaches dessen, was das Triebwerk kann. Nachgemessen an einer
+   2×XL-Erststufe (m 13,9 t, cdA 13 m²) bei 2500 m/s in 20 km Höhe:
+   **99 m/s² Luftwiderstand gegen 38 m/s² Schub**. Wer nur die Schulformel
+   benutzt, hält jeden schnellen Abstieg für hoffnungslos: Die Rechnung sagte
+   bei einem Aufstieg mit hoher Apoapsis noch in **123 km Höhe** »jetzt oder
+   nie«, der Booster verheizte den ganzen Tank in der dünnen Luft und schlug
+   mit 0 % Sprit auf (Bug-Report Simon, August 2026).
+   Genau deshalb bremst ein echter Falcon-Booster den Löwenanteil mit dem
+   Hitzeschild und den Gitterflossen ab und zündet erst ein paar hundert Meter
+   über dem Deck – die Luft ist das stärkere Triebwerk.
+   Gerechnet wird über die HÖHE integriert – d(v²)/dh = 2·(a_net + ½·ρ(h)·cdA/m·v²) –,
+   denn beim Bremsen wird die Luft ja immer DICHTER. Eine geschlossene Formel
+   mit dem ρ des Startpunkts war als erster Versuch noch so pessimistisch, dass
+   eine schwere 4×XL-Stufe (halbes Verhältnis cdA/Masse) weiterhin in 120 km
+   Höhe zündete und mit leerem Tank aufschlug.
+   ⚠️ Die Schrittweite ist bewusst grob (h/18, geklemmt auf 25…2500 m) und
+   tastet ρ am OBEREN Ende jedes Schritts ab, also dort, wo die Luft am
+   dünnsten ist: Die Schätzung bleibt damit zu vorsichtig – zu früh zünden ist
+   eine harte Landung, zu spät ist ein Krater. Aus demselben Grund bleibt die
+   Masse konstant (in Wirklichkeit wird der Booster beim Bremsen leichter und
+   damit stärker).
+   ⚠️⚠️ `Infinity` heißt »von hier aus reicht selbst Vollschub bis zum Boden
+   nicht« und ist KEIN Zündbefehl: Der Aufrufer läuft die ballistische Bahn
+   weiter ab und fragt weiter unten erneut – dort hat die Luft die Fahrt dann
+   meist längst herausgenommen. Genau das ist der Unterschied zwischen »ich
+   kann nicht bremsen« und »ich muss noch nicht bremsen«. */
+function brakeDist(v, alt, aNet, m, cdA){
+  let h = Math.max(0, alt), u = v*v, s = 0;
+  for(let i=0; i<150 && h>0; i++){
+    const dh = Math.max(25, Math.min(2500, h/18));
+    const rho = h < LEIBNIZ.atmoH ? LEIBNIZ.rho0*Math.exp(-h/LEIBNIZ.scaleH) : 0;
+    u -= 2*(aNet + 0.5*rho*u*cdA/m)*dh;
+    s += dh; h -= dh;
+    if(u <= 0) return s;
+  }
+  return Infinity;
+}
+/* ---------- Schrittweite der ballistischen Booster-Vorausrechnung ----------
+   ⚠️⚠️ Über 120 km wächst der Schritt mit der Höhe – und genau daran hing ein
+   böser Fehler: `predictImpactRel` rechnete mit festen 2 s und brach nach 700
+   Schritten (= 1400 s) ab. Ein steiler Aufstieg wirft die Erststufe aber auf
+   eine Bahn mit **1036 km Scheitelhöhe und 2270 s Flugzeit** – die Vorhersage
+   erreichte den Boden nie und lieferte `null`. Folge: Der Boostback-Burn wurde
+   KOMPLETT übersprungen (er bricht bei fehlender Vorhersage ab), der Booster
+   flog die volle ballistische Strecke und ging **491 km downrange** nieder,
+   statt zur Rampe zurückzukehren – »RTLS landet nie auf dem X, sondern im
+   Nichts« (Bug-Report Simon, August 2026).
+   Oben ist die Bahn eine glatte Ellipse ohne Luft, große Schritte kosten dort
+   also kaum Genauigkeit (semi-impliziter Euler = symplektisch, keine
+   Energiedrift); unten bleibt es bei 2 s bzw. 0,6 s, damit die getesteten
+   Profile Punkt für Punkt unverändert bleiben. Der 1036-km-Bogen braucht damit
+   ~240 statt 1168 Schritte. */
+function ballisticDt(alt){
+  return alt > 120000 ? Math.min(24, alt/12000) : (alt > 25000 ? 2 : 0.6);
+}
 function launchFee(stack){
   if(Game.sandbox) return 0;
   if(!stack.some(id=>PARTS[id].type==="gridfin")) return 0;   // ohne Gitterflossen landet nichts
@@ -4372,6 +4430,34 @@ function padHasDiverter(kind){ return kind === "eq" || kind === "polar"; }
    EINE Quelle für Mesh (`buildPad`), Fangpunkt (`Flight.start` → `catchLocal`)
    und den Start-Guard in `UI.launch`. */
 function padHasCatchTower(kind){ return kind === "eq" || kind === "polar"; }
+/* ---------- Mechazilla: Fangpunkt & Armwinkel (EINE Quelle) ----------
+   Alle Maße im Rampen-Mesh (X = Ost, Y = hoch, **+Z = SÜD**), der Turm steht
+   also südlich der Rampe und seine Arme greifen nach Norden.
+   ⚠️⚠️ Hier steckte ein VORZEICHEN-Fehler, der den ganzen Catch entwertet hat
+   (Bug-Report Simon, August 2026: »Superheavy wird oft nicht gecatcht in der
+   Cam – Meldung und Geld stimmen, nur die Optik nicht«): Die Arme drehten mit
+   `rotation.y = side*winkel` nach INNEN und kreuzten sich hinter der
+   Mittelachse. Nachgemessen im Rampen-Mesh: Das Gelenk des +X-Arms sitzt bei
+   x = +5,2, seine Spitze landete bei **x = −10,5** – die beiden Arme lagen
+   also wie eine geschlossene Schere übereinander, 6 m auseinander, während der
+   Booster 14 m dick ist. Zu allem Überfluss stand der Fangpunkt bei z = 20 und
+   damit fast am Turmfuß, die Arme zeigten bei z ≈ 14 ins Leere daneben.
+   Physik, Meldung und Erstattung waren korrekt – man sah nur eine Rakete neben
+   einem Turm mit zwei gekreuzten Stäben schweben.
+   Jetzt: `rotation.y = −side·winkel` (die Arme öffnen nach AUSSEN), und die
+   Winkel sind so gelegt, dass die Arm-MITTEN beim Zupacken auf ±`MZ_CLAMP_X`
+   stehen – also knapp außerhalb des 7 m dicken Boosters. */
+const MZ_TOWER_Z = 34;                 // Turmmitte
+const MZ_PIV_X = 5.2, MZ_PIV_Y = 72, MZ_PIV_Z = 28;   // Armgelenke, Turm-Nordkante
+const MZ_ARM_L = 30;                   // Armlänge
+const MZ_CATCH_Z = 10.5;               // hier hängt der Booster ZWISCHEN den Armen
+const MZ_CLAMP_X = 9.2;                // Arm-Mitte beim Fangen (r 7 + halbe Armbreite + Luft)
+// geschlossener Winkel folgt aus der Geometrie – nicht doppelt pflegen!
+const MZ_FOLD = Math.atan2(MZ_CLAMP_X - MZ_PIV_X, MZ_PIV_Z - MZ_CATCH_Z);
+const MZ_OPEN = 0.62;                  // offen: ~28 m Durchlass für einen Ø-14-Booster
+const MZ_CATCH_D = (MZ_PIV_Z - MZ_CATCH_Z)/Math.cos(MZ_FOLD);   // Armlänge bis zum Fangpunkt
+/* Armwinkel für einen Schließgrad 0 (offen) … 1 (zugeschnappt). */
+function mzArmAngle(side, fold){ return -side*(MZ_OPEN - (MZ_OPEN - MZ_FOLD)*fold); }
 /* Höhe der Unterkante, bis zu der der Abgasstrahl den Boden trifft und
    umgelenkt wird (s. Flight.frame, »Abgas & Startrauch«). Darüber zieht die
    Fahne nur noch nach hinten. */
@@ -11740,6 +11826,12 @@ const Flight = {
     // geplante Bahn nach dem Manöver (grün) · aktuelle Bahn (orange)
     this.nodeTrajLine = mkTraj(0x5fc46a, 1);
     this.trajLine     = mkTraj(0xf7941d, 1);
+    /* ⚠️ Bahn des landenden BOOSTERS – bewusst CYAN, also weit weg von Orange
+       (eigene Bahn), Grün (geplante Bahn) und Magenta (Bahn des Reiseziels):
+       Beim Rückflug liegen die eigene und die Booster-Bahn dicht beieinander,
+       und dann muss man auf einen Blick sehen, welche welche ist (Wunsch
+       Simon). Der Verlauf hell → dunkel zeigt wie überall die Laufrichtung. */
+    this.boostTrajLine = mkTraj(0x35d6ff, 1);
     /* Zweiter Linienzug je Bahn: der Abschnitt NACH dem Verlassen einer
        Gravitationssphäre gehört um den Mutterkörper an seiner echten Stelle –
        dorthin gibt es keine durchgehende Linie (s. traceOrbit). Getrennte
@@ -12129,19 +12221,28 @@ const Flight = {
           new THREE.MeshStandardMaterial({color:0x8d94a6, metalness:.5}));
         strut.position.y = y; mz.add(strut);
       }
-      // Catch-Arme (»Chopsticks«): Drehgelenk am Turm, geöffnet ±; schließen
-      // beim Catch (Animation über Flight.mzArmFold in frame())
+      /* Catch-Arme (»Chopsticks«): Drehgelenk am Turm, öffnen nach AUSSEN und
+         schnappen beim Catch zu (Animation über Flight.mzArmFold in frame()).
+         ⚠️⚠️ Winkel und Fangpunkt kommen aus den MZ_*-Konstanten – dort steht
+         auch, warum das Vorzeichen hier so wichtig ist (die Arme kreuzten sich
+         vorher hinter der Mittelachse und griffen ins Leere). */
       for(const side of [1,-1]){
         const piv = new THREE.Group(); piv.name = "mzArm"; piv.userData.side = side;
-        piv.position.set(side*5.2, 72, -6);   // Gelenk an der Turm-Nordkante
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(3.2,2.8,32), mzMat);
-        arm.position.set(0,0,-16); piv.add(arm);
+        piv.position.set(side*MZ_PIV_X, MZ_PIV_Y, MZ_PIV_Z - MZ_TOWER_Z);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(3.2,2.8,MZ_ARM_L), mzMat);
+        arm.position.set(0,0,-MZ_ARM_L/2); piv.add(arm);
         const tip = new THREE.Mesh(new THREE.BoxGeometry(2.4,1.6,7), orangeMat);
-        tip.position.set(0,-0.6,-30); piv.add(tip);
-        piv.rotation.y = side*0.55;
+        tip.position.set(0,-0.6,-(MZ_ARM_L-2)); piv.add(tip);
+        /* Klemmpolster auf der INNENseite genau in Fangpunkt-Höhe: Erst daran
+           sieht man, WOMIT der Turm den Booster hält – ohne sie schweben zwei
+           nackte Balken daneben. Innen ist (bei kleinem Armwinkel) die dem
+           Mittelpunkt zugewandte Seite, also lokal −side·x. */
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(1.4,3.6,7), orangeMat);
+        pad.position.set(-side*2.1, 0, -MZ_CATCH_D); piv.add(pad);
+        piv.rotation.y = mzArmAngle(side, 0);
         mz.add(piv);
       }
-      mz.position.set(0,0,34);   // +Z = Süd: Turm steht südlich, Arme reichen zur Rampe
+      mz.position.set(0,0,MZ_TOWER_Z);   // +Z = Süd: Turm südlich, Arme reichen zur Rampe
       g.add(mz);
     }
     /* =============================================================
@@ -12549,6 +12650,10 @@ const Flight = {
     // Booster-Autopilot & Bellyflop aufräumen (Mesh, Fenster, Statistik)
     if(this.booster && this.booster.mesh) this.world.remove(this.booster.mesh);
     this.booster = null; this.belly = null;
+    // ⚠️ Die Booster-Bahn wird nur in `predict()` aufgeräumt, und das läuft
+    // ausschließlich bei offener Karte – sonst hinge die Linie des letzten
+    // Flugs noch in der Szene.
+    if(this.boostTrajLine) this.boostTrajLine.visible = false;
     this.statBoosterLanded = false; this.statBoosterRefund = 0;
     this.statLZLanded = false; this.statShipLanded = false; this.statCaught = false;
     this.statComIncome = 0; this.statComN = 0; this.comReached = false;
@@ -12694,9 +12799,12 @@ const Flight = {
     this.lzLocal = (Game.sandbox || Game.unlocked.includes("landZone"))
       ? this.padLocal.clone().addScaledVector(east, 10).addScaledVector(north, 260) : null;
     this.dsLocal = null;
-    // Mechazilla-Catch-Punkt (beide großen Rampen, s. padHasCatchTower)
+    /* Mechazilla-Catch-Punkt (beide großen Rampen, s. padHasCatchTower).
+       ⚠️ `MZ_CATCH_Z` ist die EINE Quelle für Physik UND Mesh: Der Fangpunkt
+       liegt im Rampen-Mesh bei +Z (= Süd), also `north·(−MZ_CATCH_Z)`. Läuft
+       er von der Armgeometrie weg, hängt der Booster wieder neben den Armen. */
     this.catchLocal = (padHasCatchTower(this.pad.id) && (Game.sandbox || Game.unlocked.includes("starshipT")))
-      ? this.padLocal.clone().addScaledVector(north, -20) : null;
+      ? this.padLocal.clone().addScaledVector(north, -MZ_CATCH_Z) : null;
     if(!this.droneMesh){
       this.droneMesh = this.buildDroneship();
       this.world.add(this.droneMesh);
@@ -13190,8 +13298,9 @@ const Flight = {
           site,
           tgt: site==="catch" ? this.catchLocal.clone()
              : site==="rtls" && this.lzLocal ? this.lzLocal.clone() : null,
-          // Catch: Arme greifen oben – die Stufen-UNTERKANTE hängt entsprechend tiefer
-          catchAlt: site==="catch" ? Math.max(10, 72 - stackHeight(debrisStack) + 6) : 0,
+          // Catch: die Arme greifen auf ihrer Gelenkhöhe (MZ_PIV_Y) – die
+          // Stufen-UNTERKANTE hängt entsprechend tiefer
+          catchAlt: site==="catch" ? Math.max(10, MZ_PIV_Y - stackHeight(debrisStack) + 6) : 0,
           state:"flip", stateT:0, finDeploy:0, throttle:0, doneT:0, missed:false
         };
         const lowFuel = dropped.fuelLeft < dropped.fuel*(site==="rtls"||site==="catch" ? 0.3 : 0.12);
@@ -14056,16 +14165,23 @@ const Flight = {
     return null;
   },
   /* Ballistische Aufschlag-Vorhersage im Leibniz-Frame (grob, mit Drag):
-     liefert den lokalen Auftreffpunkt (Vektor vom Planetenzentrum) oder null */
+     liefert den lokalen Auftreffpunkt (Vektor vom Planetenzentrum) oder null.
+     ⚠️⚠️ Die Schrittweite kommt aus `ballisticDt` – NICHT wieder auf feste 2 s
+     zurückdrehen: Eine steil geflogene Erststufe steigt auf über 1000 km und
+     ist 2270 s unterwegs; mit festen 2 s reichten 700 Schritte nicht bis zum
+     Boden, die Funktion lieferte `null` und der Boostback-Burn fiel komplett
+     aus (s. Kommentar bei `ballisticDt`). `null` heißt jetzt wirklich nur noch
+     »kommt im Vorhersagefenster gar nicht herunter« (fast orbitale Stufe) –
+     und dafür hat der Boostback einen eigenen Zweig. */
   predictImpactRel(b, tt){
     const lp = bodyPos(LEIBNIZ, tt), lv = bodyVel(LEIBNIZ, tt);
     const p = b.pos.clone().sub(lp), v = b.vel.clone().sub(lv);
     const m = b.dry + b.fuel;
-    for(let i=0;i<700;i++){
+    for(let i=0;i<900;i++){
       const r = p.length();
       if(r <= LEIBNIZ.R) return p.normalize().multiplyScalar(LEIBNIZ.R);
       const alt = r - LEIBNIZ.R;
-      const dtp = alt > 25000 ? 2 : 0.6;
+      const dtp = ballisticDt(alt);
       const a = p.clone().multiplyScalar(-LEIBNIZ.mu/(r*r*r));
       const vv = v.length();
       if(alt < LEIBNIZ.atmoH && vv > 0.1){
@@ -14093,7 +14209,14 @@ const Flight = {
      ⚠️ Der erste Schleifendurchlauf prüft den JETZT-Zustand – für alle bisher
      getesteten Profile ändert sich damit nichts (der Burn startet weiterhin bei
      ~200 m). Teuer wird es nur, solange der Instantanwert Alarm schlägt, und
-     der Aufrufer drosselt zusätzlich auf 0,35 s. */
+     der Aufrufer drosselt zusätzlich auf 0,35 s.
+     ⚠️⚠️ Die Bremsstrecke kommt aus `brakeDist` und rechnet den LUFTWIDERSTAND
+     mit. Ohne ihn war die Schätzung bei hoher Wiedereintrittsgeschwindigkeit
+     hoffnungslos pessimistisch (dort bremst die Luft 2,6× stärker als das
+     Triebwerk): Bei einer steil geflogenen Rakete fand die Vorausrechnung auf
+     der GANZEN Restbahn keinen Punkt mehr, an dem es noch passt, zündete
+     folglich in 123 km Höhe und der Booster schlug mit leerem Tank auf. Mit
+     Luftwiderstand wartet er, bis die Atmosphäre die Arbeit getan hat. */
   boosterMustBurn(b, tt){
     const lp = bodyPos(LEIBNIZ, tt), lv = bodyVel(LEIBNIZ, tt);
     const p = b.pos.clone().sub(lp), v = b.vel.clone().sub(lv);
@@ -14105,7 +14228,7 @@ const Flight = {
       const aNet = Math.max(0.5, b.thrust/m - g);
       const sp = v.length();
       // Passt die Bremsstrecke hier noch bequem in die Resthöhe? Dann warten.
-      if(alt - b.catchAlt > sp*sp/(2*aNet)*1.6 + 150) return false;
+      if(alt - b.catchAlt > brakeDist(sp, alt, aNet, m, cdA)*1.6 + 150) return false;
       const dtp = alt > 25000 ? 2 : 0.5;
       const a = p.clone().multiplyScalar(-LEIBNIZ.mu/(r*r*r));
       if(alt < LEIBNIZ.atmoH && sp > 0.1){
@@ -14180,18 +14303,36 @@ const Flight = {
         if(b._pT===undefined || tt - b._pT > (near0 ? 0 : 0.8)){
           b._imp = this.predictImpactRel(b, tt); b._pT = tt;
         }
-        let err = b._imp ? b.tgt.clone().sub(b._imp) : null;
-        if(err) err.addScaledVector(up, -err.dot(up));   // nur horizontal zählt
+        let err = null, hard = false;
+        if(b._imp){
+          err = b.tgt.clone().sub(b._imp);
+          err.addScaledVector(up, -err.dot(up));         // nur horizontal zählt
+        } else {
+          /* ⚠️⚠️ KEINE Aufschlag-Vorhersage heißt »VIEL zu weit«, nicht
+             »fertig«. Vorher fiel der Boostback in genau diesem Fall
+             stillschweigend auf `coast` zurück – die Stufe behielt ihre ganze
+             Downrange-Fahrt und ging hunderte Kilometer entfernt nieder,
+             während Kamera und Meldung von einer RTLS-Landung sprachen. Solange
+             die Bahn zu lang für das Vorhersagefenster ist, gibt es aber gar
+             keine Richtungsfrage: Was jetzt gebraucht wird, ist schlicht
+             WENIGER Horizontalfahrt – also Vollgas gegen den waagerechten
+             Anteil der eigenen Geschwindigkeit. Sobald der Bogen kurz genug
+             ist, greift wieder die normale Zielregelung darüber. */
+          const hor = airVel.clone().addScaledVector(up, -airVel.dot(up));
+          if(hor.lengthSq() > 4){ err = hor.negate(); hard = true; }
+        }
         const errLen = err ? err.length() : 0;
-        if(!err || errLen < (b.site==="catch" ? BB_STOP_CATCH : BB_STOP_LZ) ||
+        if(!err || (!hard && errLen < (b.site==="catch" ? BB_STOP_CATCH : BB_STOP_LZ)) ||
            b.fuel < b.fuelMax*0.12 || b.stateT > 90){
           b.state = "coast"; b.stateT = 0; b.throttle = 0; b._bbDir = null;
         } else {
           b._bbDir = err.normalize();
           const nose = V3(0,1,0).applyQuaternion(b.q);
           // erst ausrichten, dann brennen – und zum Schluss nur noch tupfen
+          // (⚠️ `hard` misst eine GESCHWINDIGKEIT, keine Strecke – dort wäre
+          //  errLen/BB_ERR_REF ein Zufallswert, also Vollgas)
           b.throttle = nose.dot(b._bbDir) > 0.9
-            ? Math.max(0.03, Math.min(1, errLen/BB_ERR_REF)) : 0;
+            ? (hard ? 1 : Math.max(0.03, Math.min(1, errLen/BB_ERR_REF))) : 0;
         }
       } else if(b.state==="coast"){
         b.finDeploy = Math.min(1, b.finDeploy + dtb/1.8);   // Flossen ausklappen
@@ -16705,6 +16846,7 @@ const Flight = {
       this.trajLine2.visible = this.nodeTrajLine2.visible = false;
       this.ghostMesh.visible = this.ghostRing.visible = false;
       this.encMarker.visible = false;
+      this.boostTrajLine.visible = false;
     }
     this.camDist = this.map ? LEIBNIZ.R*3.2 : Math.max(35, this.height()*2.2);
   },
@@ -17977,31 +18119,79 @@ const Flight = {
        Linie riss um die Strecke, die der neue Bezugskörper seit JETZT
        zurückgelegt hat – gemessen 2 740 km bei Monti und bis zu 5,5 Mio. km,
        sobald die Sonne der Bezug wurde. Das sah aus wie eine Fluchtbahn. */
+  /* Ein Bahnpunkt = ZWEI Bandscheitel (s. TRAJ_VERT). Die Laufrichtung
+     steckt als `aNext` im jeweils VORIGEN Punkt – der wird also beim
+     Schreiben des nächsten nachgetragen.
+     ⚠️ EINE Quelle für alle Bänder (Schiffsbahn, Planbahn, Booster-Bahn) –
+     ein zweiter Schreiber liefe garantiert irgendwann auseinander. */
+  trajPut(line, k, x, y, z, r, g, b){
+    const at = line.geometry.attributes, i = k*2;
+    at.position.setXYZ(i, x,y,z); at.position.setXYZ(i+1, x,y,z);
+    at.color.setXYZ(i, r,g,b);    at.color.setXYZ(i+1, r,g,b);
+    if(k > 0){ at.aNext.setXYZ(i-2, x,y,z); at.aNext.setXYZ(i-1, x,y,z); }
+  },
+  /* Abschluss: Der letzte Punkt hat keinen Nachfolger – seine Richtung wird
+     aus dem vorletzten fortgeschrieben, sonst stünde das Band dort quer.
+     Gezeichnet werden (c−1) Vierecke, also (c−1)·6 Indizes. */
+  trajFinish(line, c){
+    const at = line.geometry.attributes;
+    if(c > 1){
+      const i = (c-1)*2, j = (c-2)*2, ps = at.position;
+      const x = 2*ps.getX(i)-ps.getX(j), y = 2*ps.getY(i)-ps.getY(j), z = 2*ps.getZ(i)-ps.getZ(j);
+      at.aNext.setXYZ(i, x,y,z); at.aNext.setXYZ(i+1, x,y,z);
+    }
+    line.geometry.setDrawRange(0, Math.max(0, (c-1)*6));
+    at.position.needsUpdate = at.aNext.needsUpdate = at.color.needsUpdate = true;
+    line.position.copy(this.pos);
+  },
+  /* ---------- Bahn des landenden Boosters (nur Karte, cyan) ----------
+     Gezeichnet wird die BALLISTISCHE Restbahn (Schwerkraft + Luftwiderstand,
+     KEIN Schub) – dieselbe Rechnung, mit der auch der Autopilot arbeitet
+     (`predictImpactRel`). Sie beantwortet die Frage, die man beim Blick auf
+     die Karte wirklich hat: Wohin fällt das Ding gerade? Ein Boostback- oder
+     Landing-Burn biegt sie dann sichtbar zurück – genau das macht das Zusehen
+     interessant.
+     ⚠️ Integriert wird im LEIBNIZ-Frame und um Leibniz' Position von JETZT
+     gezeichnet (wie `anchorFor` bei der Schiffsbahn): Sonst wandert die Linie
+     mit dem Planeten um die Sonne davon.
+     ⚠️ Scheitel wie überall RELATIV zu `Flight.pos` in den Float32-Puffer,
+     den großen Anteil trägt `line.position` (s. trajFinish). */
+  traceBooster(){
+    const line = this.boostTrajLine, b = this.booster;
+    if(!line) return;
+    if(!b || !this.map || b.doneT ||
+       b.state==="landed" || b.state==="caught" || b.state==="crashed"){
+      line.visible = false; return;
+    }
+    const col = line.userData.baseCol;
+    const lp0 = bodyPos(LEIBNIZ, this.t);
+    const p = b.pos.clone().sub(lp0), v = b.vel.clone().sub(bodyVel(LEIBNIZ, this.t));
+    const m = b.dry + b.fuel, cdA = 5 + 8*b.finDeploy;
+    const N = 300;
+    let c = 0;
+    for(let i=0;i<N;i++){
+      const r = p.length(), alt = r - LEIBNIZ.R;
+      const f = i/N, k = 0.22 + 0.78*Math.pow(1-f, 1.3), wt = 0.45*Math.pow(1-f, 6);
+      this.trajPut(line, c++,
+        p.x + lp0.x - this.pos.x, p.y + lp0.y - this.pos.y, p.z + lp0.z - this.pos.z,
+        (col.r + (1-col.r)*wt)*k, (col.g + (1-col.g)*wt)*k, (col.b + (1-col.b)*wt)*k);
+      if(alt <= 0) break;
+      const dtp = ballisticDt(alt);
+      const a = p.clone().multiplyScalar(-LEIBNIZ.mu/(r*r*r));
+      const vv = v.length();
+      if(alt < LEIBNIZ.atmoH && vv > 0.1){
+        const rho = LEIBNIZ.rho0*Math.exp(-Math.max(0,alt)/LEIBNIZ.scaleH);
+        a.addScaledVector(v, -Math.min(0.5*rho*vv*cdA/m, 0.4/dtp));
+      }
+      v.addScaledVector(a, dtp); p.addScaledVector(v, dtp);
+    }
+    this.trajFinish(line, c);
+    line.visible = c > 1;
+  },
   traceOrbit(lineA, lineB, p, v, t, total, n, wantApPe){
     const colA = lineA.userData.baseCol, colB = lineB.userData.baseCol;
-    /* Ein Bahnpunkt = ZWEI Bandscheitel (s. TRAJ_VERT). Die Laufrichtung
-       steckt als `aNext` im jeweils VORIGEN Punkt – der wird also beim
-       Schreiben des nächsten nachgetragen. */
-    const put = (line, k, x, y, z, r, g, b)=>{
-      const at = line.geometry.attributes, i = k*2;
-      at.position.setXYZ(i, x,y,z); at.position.setXYZ(i+1, x,y,z);
-      at.color.setXYZ(i, r,g,b);    at.color.setXYZ(i+1, r,g,b);
-      if(k > 0){ at.aNext.setXYZ(i-2, x,y,z); at.aNext.setXYZ(i-1, x,y,z); }
-    };
-    /* Abschluss: Der letzte Punkt hat keinen Nachfolger – seine Richtung wird
-       aus dem vorletzten fortgeschrieben, sonst stünde das Band dort quer.
-       Gezeichnet werden (c−1) Vierecke, also (c−1)·6 Indizes. */
-    const finish = (line, c)=>{
-      const at = line.geometry.attributes;
-      if(c > 1){
-        const i = (c-1)*2, j = (c-2)*2, ps = at.position;
-        const x = 2*ps.getX(i)-ps.getX(j), y = 2*ps.getY(i)-ps.getY(j), z = 2*ps.getZ(i)-ps.getZ(j);
-        at.aNext.setXYZ(i, x,y,z); at.aNext.setXYZ(i+1, x,y,z);
-      }
-      line.geometry.setDrawRange(0, Math.max(0, (c-1)*6));
-      at.position.needsUpdate = at.aNext.needsUpdate = at.color.needsUpdate = true;
-      line.position.copy(this.pos);
-    };
+    const put = (line, k, x, y, z, r, g, b)=>this.trajPut(line, k, x, y, z, r, g, b);
+    const finish = (line, c)=>this.trajFinish(line, c);
     const dtMax = total/n, dtMin = dtMax/60;
     let frameBody = this.bodyAt(p, t), fbNow = this.anchorFor(frameBody, t);
     const originBody = frameBody;
@@ -18184,6 +18374,7 @@ const Flight = {
     const tr = this.traceOrbit(this.trajLine, this.trajLine2, p, v, t, total, n, true);
     const pMin = tr.pMin, pMax = tr.pMax;
     this.showGhost(tr.ghost);
+    this.traceBooster();   // cyan: wohin fällt die abgeworfene Erststufe?
     // Ap/Pe-Marker setzen
     const showMarkers = this.map && o.ap>0 && pMax && pMin;
     this.apMarker.visible = this.peMarker.visible = !!showMarkers;
@@ -18534,7 +18725,7 @@ const Flight = {
       const wantF = this.booster && this.booster.state==="caught" ? 1 : 0;
       this.mzArmFold = (this.mzArmFold||0) + (wantF - this.mzArmFold)*0.055;
       for(const a of this.mzArms)
-        a.rotation.y = a.userData.side*(0.55 - 0.44*this.mzArmFold);
+        a.rotation.y = mzArmAngle(a.userData.side, this.mzArmFold);
     }
     /* Droneship: liegt (sobald positioniert) im Ozean und folgt dem Planeten.
        ⚠️⚠️ In der KARTE wird es ausgeblendet – dort gehört keine Barge zwischen
@@ -18751,7 +18942,24 @@ const Flight = {
       if(gp.uGHazeK.value > 0)
         gp.uGHaze.value.copy(this.skyHorizon).lerp(this.seaHorizonBase, 0.30*this.dayLight);
     }
-    this.padGroup.visible = !this.map && alt<25000;
+    /* ⚠️⚠️ DER STARTPLATZ MUSS SICHTBAR BLEIBEN, SOLANGE DER BOOSTER-AUTOPILOT
+       LÄUFT – genau wie das Droneship ein paar Zeilen weiter oben, und aus
+       demselben Grund: `alt` ist die Höhe des SCHIFFS, und das steht beim
+       Booster-Anflug längst im Orbit. Damit waren Landing Zone »LZ-1«, der
+       Mechazilla-Turm und die ganze Rampe im Booster-Fenster **gar nicht
+       gezeichnet** – der Booster setzte optisch auf leerer Wiese auf, obwohl
+       er die Plattform gemessen auf 1–22 m genau trifft, und der Superheavy
+       hing scheinbar frei in der Luft, während Meldung und Erstattung einen
+       Catch meldeten (Bug-Report Simon, August 2026: »RTLS landet nie auf dem
+       X, sondern im Nichts« / »Superheavy wird nicht gecatcht in der Cam –
+       Geld passt, nur die Optik nicht«).
+       ⚠️ Auch bei offener KARTE sichtbar lassen: Beim Booster-Anflug hat man
+       fast immer die Karte offen (man fliegt ja oben weiter), und die PiP
+       rendert dieselbe Szene. In der Karte selbst stört die Rampe nicht – bei
+       diesen Zoomstufen ist sie weit unter einem Pixel. */
+    const padForBooster = !!(this.booster &&
+      (!this.booster.doneT || performance.now() - this.booster.doneT <= 4000));
+    this.padGroup.visible = padForBooster || (!this.map && alt<25000);
     if(this.padGroup.visible) this.updatePad(alt, 1/60);
     /* ⚠️ Die Bahnlinie des GEWÄHLTEN Reiseziels leuchtet hell-lila (wie in
        KSP). Zwischen sieben gleich grauen Ellipsen war sonst nicht zu
