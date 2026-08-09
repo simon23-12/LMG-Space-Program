@@ -930,7 +930,84 @@ das jedes Mal denselben Aufstieg.
   und inc 20°).
 
 ## Startrampen
-`PADS`: lmg (LMG-Startplatz, 55° N, **max 25 t**) · eq (Raumhafen »Schulhof Süd«, Äquator, ∞, Tech padEq) · polar (Polarstation »Skihütte«, 86° N, ∞, Tech padPolar). Der **Breitengrad ist Didaktik und steht fest**, den **Längengrad sucht `_padLonAt(lat)` beim Laden** – dort, wo das prozedurale Terrain wirklich eine Küste hat (Land im Westen, offenes Meer im Osten, Ufer ~1,5 km östlich der Rampe). Kriterien gestaffelt gelockert, weil am 86°-Breitenkreis der ganze Umfang nur ~260 km lang ist; zusätzlich muss die Küste über ±10 km Nord in einem Band bleiben, sonst steht die Rampe auf einer Landzunge und die Bodenszene sieht chaotisch aus. ⚠️ Die Suche MUSS `TERRAIN_OCT_LOCAL` benutzen (wie die Bodenszene) – mit den groben Textur-Oktaven verschiebt sich die Küste um hunderte Meter und die Rampe landet im Wasser. `padStationAngle(p) = −lon` ist der Rampenwinkel in der Stationsebene (steigende Länge läuft nach WESTEN!) und geht in `nextLaunchWindow` ein. **Breitengrad = echte Physik:** Ost-Start → Inklination = Breitengrad (verifiziert: 55,0°), `Flight.orbitInc()` (0–90° via |h.y|/|h|, HUD-Zeile "Inklination"). `Flight.start(vessel, padId?)`: Default `currentPad()`, Tutorials übergeben `t.scenario.pad || "eq"`, `revert()` behält die Rampe; baut `buildPad(kind)`-Mesh + Pad-Anker aus `padDir(pad)` jedes Mal neu (up/east/north generisch aus Kreuzprodukten), Boden polar = weiß. Startfenster/[Z] nur bei lat 0. Massenlimit prüft `UI.launch` via `VAB.totalMass()`; Rampen-Wähler oben im VAB-Info-Panel (`VAB.setPad`, `Game.pad` im Save). Tech-Ast: padEq (35, basic+struct) → padPolar (70, +heavy). Missionen: padEq1 (`s.pad==="eq"` + Orbit) & polar1 (`s.satPolar` – Sat aussetzen bei inc > 75°, gesetzt in deploySat/deploySpecialSat). `migrateGame`: `Game.pad` Default "lmg"; Saves mit erledigtem dock1 kriegen padEq GRATIS (die starteten de facto vom Äquator – sonst wird die Stations-Kette rückwirkend unfair).
+`PADS`: lmg (LMG-Startplatz, 55° N, **max 25 t**) · eq (Raumhafen »Schulhof Süd«, Äquator, ∞, Tech padEq) · polar (Polarstation »Skihütte«, 86° N, ∞, Tech padPolar). Der **Breitengrad ist Didaktik und steht fest**, den **Längengrad sucht `_padLonAt(lat)` beim Laden** – dort, wo das prozedurale Terrain wirklich eine Küste hat (Land im Westen, offenes Meer im Osten). Kriterien gestaffelt gelockert, weil am 86°-Breitenkreis der ganze Umfang nur ~260 km lang ist; zusätzlich muss die Küste über ±10 km Nord in einem Band bleiben, sonst steht die Rampe auf einer Landzunge und die Bodenszene sieht chaotisch aus. ⚠️ Die Suche MUSS `TERRAIN_OCT_LOCAL` benutzen (wie die Bodenszene) – mit den groben Textur-Oktaven verschiebt sich die Küste um hunderte Meter und die Rampe landet im Wasser.
+- ⚠️⚠️ **Gesucht wird OFFENES MEER, nicht bloß eine Küste** (`PAD_SEA_SCAN` = 600 km,
+  Großkreis-Walk). Zwei Fehler steckten darin und haben zusammen den Äquator-Raumhafen
+  an die schlechteste Stelle des Planeten gesetzt (Bug-Report Simon: »Droneship-Landung
+  führt zu Gelände-Notlandung, wenn ich zu weit nach Osten fliege«):
+  1. Die Meeresbreite wurde nur **90 km** weit gemessen – und über die TANGENTIALEBENE
+     (`up·R + east·e`, normalisiert). Bei R = 600 km entspricht e = 600 km nur 45° statt
+     der 57°, die 600 km Bogen sind; jenseits weniger Zehner-km ist das schlicht falsch.
+  2. Der Versatz landeinwärts war fest **1,5 km**. Genau das sortierte die guten Küsten
+     aus: 1,5 km hinter der Wasserkante liegt man oft noch auf einer Nehrung, und dann
+     ist die Küste über ±10 km Nord ausgefranst. `PAD_INLAND` = 1,5…10 km wird jetzt
+     mitdurchsucht; Score `min(sea, PAD_SEA_SCAN) − spread·4 − inl·2` hält die Rampe am
+     Wasser, solange das nichts kostet.
+  Ergebnis (gemessen): **eq 287,98° → 271,81°, Ozean nach Osten 40 km → 182 km**; lmg
+  (666 km) und polar (56 km) bleiben, wo sie waren. ⚠️ Am 0°-Breitenkreis gibt es
+  überhaupt nur **6 Ost-Küsten**, bei 86° keine einzige mit mehr als 56 km – mehr ist
+  aus diesem Terrain nicht herauszuholen, dafür gibt es den Droneship-Korridor (s. u.).
+  ⚠️ Metriken EINMAL je Standort rechnen, nicht je Stufe: `landH` ist der teure Teil
+  (Suche gesamt 17 ms für alle drei Rampen).
+- ⚠️ Der Preis ist die **Wasserkante 5,1 km statt 1,5 km östlich** der eq-Rampe. Im Bild
+  kostet das fast nichts (Blick nach Osten: Meeresfläche 35,4 % → **33,4 %**, der
+  LMG-Startplatz hat 30,2 %), und die Küstenlinie ist dort über ±20 km Nord mit
+  5650/4050/5050/3300/5150 m sogar **gerader** als an den beiden anderen Rampen.
+  Startfenster unberührt (Ziel steht beim Start weiterhin bei **330,2°**) – `padStationAngle`
+  rechnet aus `lon`.
+
+### 🧭 Droneship-Korridor (`droneBands` / `droneBestBand` / `droneCorridor`)
+Ein Droneship braucht Meer UNTER dem Aufschlagpunkt – und wo das liegt, entscheiden
+Rampe, Kurs und Trennzeitpunkt. Sichtbar war davon nichts, bis der Booster im Gelände
+aufsetzte (60 % statt 90 %). `droneCorridor(pad)` tastet 36 Kurse à 10° ab und liefert
+besten Kurs + zusammenhängenden Bereich + Meeresband; gecacht auf `pad._dsCorr`
+(**7,5 ms** für alle drei Rampen). Angezeigt in der Halle (Zeilen »🧭 Start Richtung« /
+»🌊 Meer downrange« unter der Droneship-Wahl) und im Flug (s. `dronePanel`).
+| Rampe | bester Kurs | Korridor | Meer downrange |
+|---|---|---|---|
+| LMG-Startplatz | 90° Osten | 20°–150° | 6–600 km |
+| Äquator-Raumhafen | 90° Osten | 80°–160° | 6–182 km |
+| Polarstation | 60° Nordosten | 340°–70° | 6–600 km |
+- ⚠️⚠️ **Ein Azimut genügt nur, weil sich der Boden nicht dreht** (die Rampen liegen
+  inertial fest, s. »Sonnenstand & Licht bodennah«): Eine ballistische Bahn bleibt in
+  ihrer Ebene, die Bodenspur ist damit ein exakter GROSSKREIS (`padGreatCircle`).
+- ⚠️⚠️ **`droneBestBand` nimmt NICHT das breiteste Band**, sondern bewertet
+  `Breite − 2·Beginn` und wirft alles weg, was erst jenseits `DRONE_START` (300 km)
+  anfängt. Ein Band ab 214 km ist schlechter als eines direkt vor der Küste: Man muss es
+  treffen, und später trennen heißt weniger Nutzlast. Ohne das meldete der Äquator-Hafen
+  »bester Kurs 340° (Nordwesten)« – geometrisch richtig, als Starthinweis Unsinn.
+- ⚠️⚠️ **Zum Korridor gehört nur, was auch taugt** (`score ≥ 0,4·bestScore`). Ohne diese
+  Schwelle meldete die Polarstation »alle Richtungen«, obwohl ausgerechnet nach Osten
+  hinter 48 km Meer 130 km Land liegen – genau der gemeldete Fall.
+- **Didaktik Polarstation:** Bei 86° Breite ist die Bahnneigung praktisch kursunabhängig
+  (cos i = cos φ · sin A → 86,0° bei Ost, **86,5° bei Kurs 60°**). Der Umweg über
+  Nordosten kostet dort also nichts und bringt 600 km Ozean statt 48 km.
+
+### 🚢 Peilung im Aufstieg (`Flight.dronePreview` / `dronePanel`)
+Zeile in `hudRight`, nur mit Gitterflossen in der aktiven Stufe UND
+`boosterSiteEff() === "ship"` (verifiziert: RTLS, Superheavy, ohne Gitterflossen,
+Karriere ohne Forschung → alle leer). Auf der Rampe steht dort der Korridor, im Aufstieg
+die Antwort auf die einzige Frage, die zählt: **Wo ginge der Booster nieder, wenn ich
+JETZT trenne, und ist dort Wasser?** Das ist ehrlicher als eine bloße Himmelsrichtung –
+die Bahn hängt an Kurs UND Geschwindigkeit.
+- ⚠️ Gerechnet mit derselben `predictImpactRel` wie der Autopilot und mit exakt der Masse,
+  die `stage()` der abgeworfenen Stufe geben wird (`dry` + `fuelLeft`) – sonst verspricht
+  das HUD etwas anderes, als der Autopilot danach tut.
+- Gemessener Verlauf (eq, Start nach Osten): Rampe »Osten (80°–160°), Meer 6–182 km« ·
+  90 % »❌ 0 km – noch LAND, weiterbrennen bis 6 km« · 70 % »❌ erst 2 km – so dicht vor
+  der Küste liegt keine Barge« · 50 % »✅ Wasser bei 10 km« · 30 % »✅ 61 km« ·
+  10 % »❌ 289 km – schon wieder LAND. Zu spät: früher trennen!«.
+- ⚠️ Drei Fallen, alle gemessen: (a) unter 3 km downrange gibt es KEINE Richtung (der
+  Aufschlagpunkt liegt auf der Rampe) – ein zufälliger Kurs zeigte »Meer 214–600 km«;
+  dort gilt der Kurs aus `droneCorridor`. (b) Angezeigt wird das Band, in dem man gerade
+  LANDEN würde, erst sonst das anzustrebende – vorher stand über einem grünen »Wasser bei
+  10 km« die Zeile »Meer 182–600 km« (die Polarstation hat nach Osten zwei Bänder).
+  (c) Wasser allein genügt nicht: Unter `DRONE_NEAR` (6 km) schiebt der Autopilot das Deck
+  ohnehin hinaus, der Booster käme daneben nieder.
+- Kosten: `predictImpactRel` + ~75 `landH` (Letzteres nur bei Kurswechsel > 0,03 rad),
+  gedrosselt auf 300 ms Echtzeit → **0,053 ms** je Neuberechnung.
+- ⚠️ `_dsBands`/`_dsPan`/`dsLocal` in `start()` zurücksetzen – die Bänder gehören zur
+  RAMPE, und die kann zwischen zwei Flügen gewechselt haben. `padStationAngle(p) = −lon` ist der Rampenwinkel in der Stationsebene (steigende Länge läuft nach WESTEN!) und geht in `nextLaunchWindow` ein. **Breitengrad = echte Physik:** Ost-Start → Inklination = Breitengrad (verifiziert: 55,0°), `Flight.orbitInc()` (0–90° via |h.y|/|h|, HUD-Zeile "Inklination"). `Flight.start(vessel, padId?)`: Default `currentPad()`, Tutorials übergeben `t.scenario.pad || "eq"`, `revert()` behält die Rampe; baut `buildPad(kind)`-Mesh + Pad-Anker aus `padDir(pad)` jedes Mal neu (up/east/north generisch aus Kreuzprodukten), Boden polar = weiß. Startfenster/[Z] nur bei lat 0. Massenlimit prüft `UI.launch` via `VAB.totalMass()`; Rampen-Wähler oben im VAB-Info-Panel (`VAB.setPad`, `Game.pad` im Save). Tech-Ast: padEq (35, basic+struct) → padPolar (70, +heavy). Missionen: padEq1 (`s.pad==="eq"` + Orbit) & polar1 (`s.satPolar` – Sat aussetzen bei inc > 75°, gesetzt in deploySat/deploySpecialSat). `migrateGame`: `Game.pad` Default "lmg"; Saves mit erledigtem dock1 kriegen padEq GRATIS (die starteten de facto vom Äquator – sonst wird die Stations-Kette rückwirkend unfair).
 ### Optik der Rampen (`padTextures()` + Instanz-Sammler in `buildPad`)
 Die Rampen waren ~30 **einfarbige** Boxen und Zylinder – kein einziges Texel. Genau das war
 der »90er-Jahre«-Eindruck; die Montagehalle sah nur deshalb besser aus, weil sie prozedurale
@@ -1147,7 +1224,7 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
 - ⚠️⚠️ **Droneship-Position (`b.tgt`/`dsLocal`): drei Fallen, alle drei waren gestellt.** Ergebnis vorher: Der Booster fiel bei JEDEM getesteten Profil 29–40 km neben der Barge ins Wasser, zündete den Landing Burn gar nicht mehr und bekam 50 % statt 90 %. Jetzt 10–17 m in vier Profilen (Trennung 19–34 km / 1200–1900 m/s).
   1. **Nicht EINMAL am Scheitelpunkt festlegen.** Die Position wird bis 25 km Höhe alle 2 s nachgeführt (`b._dsT`) und erst darunter eingefroren. Beim ersten Impact-Predict steht der Booster am Apogäum, wo die grobe ballistische Vorhersage am schlechtesten ist – ein Schiff darf sich aber bewegen, das ist ja sein Vorteil gegenüber der ortsfesten LZ. Unter 25 km muss es stehen, sonst fährt das Deck im Endanflug davon.
   2. **Kein Tangentialebenen-Umweg.** Ziel ist der vorhergesagte Aufschlagpunkt SELBST (`imp.normalize()·R`). Vorher wurde er in Ost/Nord-Koordinaten der RAMPE zerlegt und aus `padLocal` wieder zusammengesetzt: Der Ost-Anteil einer 290-km-Sehne ergibt über `atan(e/R)` nur 268 km Bogen = **22 km zu kurz**. Bei kurzen Strecken identisch, deshalb fiel es nie auf.
-  3. **Wassersuche in BEIDE Richtungen.** Östlich des Äquator-Raumhafens liegt Meer nur von ~2 bis ~60 km, dann kommt der nächste Kontinent (gemessen `landH > 0` von 65 bis ~190 km). Die alte Suche schob nur ostwärts und höchstens 40×800 m – bei Aufschlag 130 km downrange lief sie 40-mal ins Leere und das Deck stand am Ende **exakt 32 km** daneben (konstanter Offset = verräterisch). Jetzt ±40 km entlang der Bahnspur, nächstgelegenes Wasser gewinnt, Verschiebung als WINKEL (`s/R`) am Zielpunkt; nach Westen nur, solange das Deck > 6 km östlich der Rampe bleibt.
+  3. **Wassersuche in BEIDE Richtungen.** Die alte Suche schob nur ostwärts und höchstens 40×800 m – bei Aufschlag 130 km downrange lief sie 40-mal ins Leere und das Deck stand am Ende **exakt 32 km** daneben (konstanter Offset = verräterisch). Jetzt beidseitig entlang der Bahnspur, nächstgelegenes Wasser gewinnt, Verschiebung als WINKEL (`s/R`) am Zielpunkt; nach Westen nur, solange das Deck > 6 km östlich der Rampe bleibt. ⚠️ Wie WEIT gesucht werden darf (und wann gar nicht), steht unten bei `DS_REACH_FAR`/`DS_KEEP` – beides ist seit August 2026 deutlich enger.
 - ⚠️⚠️ **Der Boostback drosselt am Ende – `BB_ERR_REF` ist der wichtigste
   Regler des ganzen Autopiloten** (August 2026). Vorher lief der Burn mit
   VOLLGAS gegen eine nur alle 0,8 s aufgefrischte Vorhersage. Ein fast leerer
@@ -1290,24 +1367,49 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
   der Booster STEUERN kann.** Zwei Fehler in einem, beide erst sichtbar, seit der Landing Burn
   nicht mehr viel zu früh zündet (vorher vernichtete er die Downrange-Fahrt schon in 30–44 km
   und der Booster kam kurz hinter der Küste nieder):
-  - Die Wassersuche lief über **±40 km** – gemessen erreicht der Booster aber nur **+8 km /
-    −4 km**. Testreihe (Deck ab 60 km Höhe künstlich versetzt, sonst identischer Flug):
-    +4/+8 km → **6 m** · +15 km → 1,5 km · +25 km → 11,5 km · −4 km → 1,0 km · −8 km →
-    5,1 km · −25 km → 22 km daneben. Ab dem Einfrieren bei 24 km schließt er sogar nur noch
-    ~4 km (40 km Versatz ⇒ 36 km daneben). Deshalb `DS_REACH_FAR` = 8, `DS_REACH_NEAR` = 4 km.
+  - Die Wassersuche lief über **±40 km** – so weit steuert der Booster nie. ⚠️⚠️ Die
+    daraufhin eingesetzten **8 km waren immer noch zu viel**: Sie stammen aus einer Messung,
+    bei der das Deck ab **60 km** Höhe versetzt wurde. Unter 25 km ist das Deck aber
+    eingefroren, und dort trägt die Endanflug-Regelung viel weniger weit. Neu gemessen (Deck
+    bei **24 km** versetzt, sonst identischer Flug; Zahl = Abweichung beim Aufsetzen,
+    Erkennungsschwelle 130 m):
+    | Versatz | eq | polar | LMG |
+    |---|---|---|---|
+    | 0 km | 11 m | 14 m | 14 m |
+    | 2 km | 23 m | 23 m | 27 m |
+    | 4 km | 52 m | 55 m | **195 m** (verfehlt) |
+    | 6 km | **1 753 m** | **1 846 m** | **2 187 m** |
+    | 8 km | gar nicht getroffen | dito | dito |
+    Deshalb `DS_REACH_FAR` = `DS_REACH_NEAR` = **3 km**.
+  - ⚠️⚠️ **…und erst gar nicht verschieben, wenn da schon Wasser ist.** Genau daran ist die
+    Barge gescheitert: Die Suche verlangte `landH < −0,002` (≈ 1 km vor der Küste), der
+    Aufschlagpunkt lag bei **−0,0011** – also im Meer, nur küstennah. Das Deck fuhr damit
+    **7 km** weg von einem völlig brauchbaren Punkt, der Booster kam ihm nur bis auf
+    **2 970 m** nach, und die Landung wurde als »🌊 GEWASSERT« mit 50 % verbucht statt als
+    Droneship-Landung mit 90 % (Bug-Report Simon, Start nach Osten von der Polarstation:
+    »er kommt im Wasser runter und sagt Booster gewässert«). Mitgeschnitten über den ganzen
+    Sinkflug: Abstand Deck ↔ Vorhersage konstant 7 000 m, `landH` an der Vorhersage
+    −0,0011…−0,0005, am Deck −0,0021. Das URTEIL beim Aufsetzen (`inWater`) zählt dagegen
+    ab `landH < 0` – Suche und Urteil waren also verschiedener Meinung. Jetzt zwei Schwellen:
+    **`DS_KEEP` = −0,0006** (~250 m vor der Küste, so bleibt das Deck liegen) und
+    **`DS_FIND` = −0,002** (nur DORTHIN wird ausgewichen). Eine Barge darf 800 m vor der
+    Küste liegen; halb im Strand soll sie nicht stecken.
   - Fand die Suche nichts, blieb das Deck trotzdem am Aufschlagpunkt **an Land** stehen: Der
     Booster setzte auf der WIESE auf, bekam aber »🚢 auf dem Droneship« und 90 % gutgeschrieben,
     und im PiP war keine Barge zu sehen (Bug-Report Simon). Jetzt prüft der Autopilot unter
     25 km, ob das Deck wirklich auf Wasser liegt – sonst `b.missed`, `tgt = null`, ehrliche
     Notlandung im Gelände (60 %) mit Klartext-Meldung.
   - ⚠️ Die Meldung nennt die RICHTUNG (»das nächste Meer liegt X km näher/weiter draußen –
-    trenne früher/später«). Ohne sie wäre der Tipp in der Hälfte der Fälle falsch: Östlich des
-    Äquator-Raumhafens liegt Wasser in ZWEI Bändern. Gemessen auf dem Großkreis:
-    **Land 0–4 · Wasser 4–43 · Land 43–177 · Wasser 177–356 · Land ab 356 km.**
-  - Verifiziert (2×L, Trennung bei): 24 % → 87 km Land, Tipp »46 km näher, früher« · 20 % →
-    125 km Land, Tipp »52 km weiter, später« · **16 % → 179 km, 11 m aufs Deck** · 14 % →
-    207 km, 11 m · **12 % (= orange Tankmarke) → 242 km, 10 m** · 3×L 14 % → 469 km Land,
-    Tipp »130 km näher, früher«. Wer der Tankmarke folgt, landet also im Ozean.
+    trenne früher/später«). Ohne sie wäre der Tipp in der Hälfte der Fälle falsch: An der
+    Polarstation liegt nach Osten Wasser in ZWEI Bändern (**6–54 km · Land · 182–600 km**).
+    ⚠️ Am Äquator-Raumhafen war das früher genauso (4–43 km Wasser, dann 134 km Kontinent) –
+    seit dem Umzug der Rampe (s. »Startrampen«) ist es dort **ein** Band 6–182 km.
+  - Verifiziert nach beiden Korrekturen (2×L, Trennung bei Resttank → Aufschlag/Urteil):
+    **eq** 30 % → 74 km 🚢 18 m · 24 % → 124 km 🚢 17 m · 18 % → 185 km 🚢 6 m ·
+    12 % → 293 km 🏞 (jenseits des Bandes, HUD warnt vorher) ·
+    **polar** 30 % → 76 km 🚢 18 m (**vorher »gewässert«**) · 24 % → 126 km 🏞 (Landriegel) ·
+    18 % → 194 km 🚢 14 m · 12 % → 293 km 🚢 11 m ·
+    **LMG** 30/24/18/12 % → alle 🚢 (18/17/14/11 m).
 - ⚠️⚠️ **Das Droneship-Mesh war in der KARTE unsichtbar – und damit fast immer.** `frame()`
   blendete es bei `this.map` aus (dort gehört keine Barge zwischen die Bahnellipsen), die
   Booster-PiP rendert aber DIESELBE Szene, und beim Booster-Anflug hat man praktisch immer die

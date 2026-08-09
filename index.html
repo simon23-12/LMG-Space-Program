@@ -1682,6 +1682,9 @@ const PADS = [
    ⚠️ Steigender Längengrad läuft nach WESTEN (east = cross(Y, up) zeigt in
    Richtung ABNEHMENDER Länge) – die Küste ist also der Übergang von Meer
    (kleines λ) zu Land (großes λ). */
+const PAD_SEA_SCAN  = 600000;   // so weit wird nach offenem Meer geschaut (m)
+const PAD_SHORE_MAX =  26000;   // Suchklammer für die Wasserkante (m)
+const PAD_INLAND = [1500, 2500, 3500, 5000, 7000, 10000];  // Abstand zur Küste
 function _padLonAt(lat){
   const R = LEIBNIZ.R, cl = Math.cos(lat), sl = Math.sin(lat);
   // ⚠️ DIESELBE Oktavenzahl wie die Bodenszene! Mit den groben Textur-Oktaven
@@ -1704,49 +1707,93 @@ function _padLonAt(lat){
   // Abstand Rampe → Wasserkante bei Nord-Versatz n (∞ wenn keine gefunden)
   const shoreAt = (lon, n) => {
     if(eastOf(lon, 0, n) <= 0) return -1;             // schon am Punkt Wasser
-    let lo = 0, hi = 20000;
-    if(eastOf(lon, hi, n) > 0) return Infinity;       // bis 20 km nur Land
+    let lo = 0, hi = PAD_SHORE_MAX;
+    if(eastOf(lon, hi, n) > 0) return Infinity;       // bis 26 km nur Land
     for(let k=0;k<32;k++){ const m=(lo+hi)/2; if(eastOf(lon, m, n) > 0) lo=m; else hi=m; }
     return (lo+hi)/2;
   };
+  /* ⚠️⚠️ Wie breit ist der Ozean vor der Rampe WIRKLICH? Das entscheidet, ob
+     die Droneship-Landung von hier aus funktioniert: Die Barge fährt zum
+     vorhergesagten Aufschlagpunkt, und der liegt je nach Trennzeitpunkt
+     irgendwo zwischen ein paar Dutzend und ein paar hundert Kilometern
+     downrange (gemessen 2×L: 87 km bei früher, 242 km bei später Trennung).
+     ⚠️ Gemessen wird auf dem GROSSKREIS nach Osten, nicht über die
+     Tangentialebene: Leibniz hat nur 600 km Radius, `up*R + east*e` liefert
+     bei e = 600 km schon 45° statt der 57°, die 600 km Bogen entsprechen.
+     Die alte Rechnung schaute außerdem nur 90 km weit – genau deshalb wurde
+     am Äquator eine Rampe mit 40 km Meer und 134 km Kontinent dahinter
+     ausgewählt (Bug-Report Simon: »Droneship-Landung führt zu Gelände-
+     Notlandung, wenn ich zu weit nach Osten fliege«). */
+  const seaEast = lon => {
+    const up = upAt(lon);
+    const east = new THREE.Vector3().crossVectors(V3(0,1,0), up).normalize();
+    let start = null;
+    for(let s=2000; s<=PAD_SEA_SCAN; s+=4000){
+      const a = s/R;
+      const q = up.clone().multiplyScalar(Math.cos(a)).addScaledVector(east, Math.sin(a)).normalize();
+      if(landH(q.x, q.y, q.z, OCT) < 0){ if(start === null) start = s; }
+      else if(start !== null) return s - 4000 - start;
+    }
+    return start === null ? 0 : PAD_SEA_SCAN - start;
+  };
   // Küsten sammeln: Übergang Meer → Land bei WACHSENDER Länge (= nach Westen)
-  const cand = [], N = 3000;
+  const coasts = [], N = 3000;
   let prev = H(0);
   for(let i=1;i<=N;i++){
     const b = i/N*2*Math.PI, hb = H(b);
     if(prev < 0 && hb >= 0){
       let lo = (i-1)/N*2*Math.PI, hi = b;
       for(let k=0;k<40;k++){ const m=(lo+hi)/2; if(H(m) < 0) lo=m; else hi=m; }
-      cand.push((lo+hi)/2 + dLon(1500));            // Rampe 1,5 km landeinwärts
+      coasts.push((lo+hi)/2);
     }
     prev = hb;
   }
-  // Güte bewerten. Die ganze Bodenszene ist auf "Land im Westen, Meer im
-  // Osten, Küste läuft ungefähr Nord-Süd" gebaut – eine Rampe auf einer
-  // schmalen Landzunge (Küste springt binnen 6 km von 11 km auf −4 km)
-  // sieht dort chaotisch aus. Deshalb muss die Küste über den SICHTBAREN
-  // Bereich (±10 km Nord) in einem vernünftigen Band bleiben.
-  // Kriterien gestaffelt lockern – am 86°-Breitenkreis ist der ganze
-  // Umfang nur ~260 km lang, da ist "60 km offenes Meer" schnell zu viel.
+  /* Standorte durchrechnen: jede Küste × jeder Abstand zur Wasserkante.
+     ⚠️⚠️ Der Landeinwärts-Versatz war fest 1,5 km – und GENAU das hat die
+     guten Küsten aussortiert: 1,5 km hinter der Wasserkante liegt man oft
+     noch auf einer Nehrung, und dann ist die Küste über ±10 km Nord ausge-
+     franst (»shoreAt« schlägt in Wasser um). Ein paar Kilometer weiter
+     landeinwärts ist dieselbe Küste sauber. Am Äquator schaltet erst das
+     den Standort mit 182 km offenem Ozean frei; die Kosten sind 3,5 km
+     mehr Weg bis zum Strand. Metriken EINMAL rechnen, nicht je Stufe –
+     `landH` ist der teure Teil. */
   const NORDPROBEN = [-10000, -6000, -3000, 3000, 6000, 10000];
-  for(const [minSea, minLand, maxShore] of
-      [[60000,8000,5000], [35000,5000,7000], [18000,2500,10000], [8000,800,16000]]){
+  const HINTER = [800, 2500, 5000, 8000];
+  const sites = [];
+  for(const c of coasts) for(const inl of PAD_INLAND){
+    const lon = c + dLon(inl);
+    if(eastOf(lon, 0, 0) <= 0) continue;                        // Rampe steht im Wasser
+    const s = NORDPROBEN.map(n => shoreAt(lon, n));
+    if(s.some(v => v < 300 || !isFinite(v))) continue;           // Küste ausgefranst
+    sites.push({lon, inl, sea: seaEast(lon), shore0: shoreAt(lon, 0),
+      spread: Math.max(...s) - Math.min(...s),
+      hinter: HINTER.filter(d => eastOf(lon, -d, 0) > 0)});
+  }
+  /* Güte bewerten. Die ganze Bodenszene ist auf "Land im Westen, Meer im
+     Osten, Küste läuft ungefähr Nord-Süd" gebaut – eine Rampe auf einer
+     schmalen Landzunge (Küste springt binnen 6 km von 11 km auf −4 km)
+     sieht dort chaotisch aus. Deshalb muss die Küste über den SICHTBAREN
+     Bereich (±10 km Nord) in einem vernünftigen Band bleiben.
+     Kriterien gestaffelt lockern – am 86°-Breitenkreis ist der ganze
+     Umfang nur ~260 km lang, da ist "150 km offenes Meer" schlicht nicht
+     zu haben (nachgemessen: dort gibt es keinen einzigen Standort mit mehr
+     als 56 km, deshalb bleibt die Polarstation, wo sie ist). */
+  for(const [minSea, minLand, maxSpread, maxShore] of
+      [[150000,5000,7000,6000], [60000,5000,8000,9000],
+       [25000,2500,10000,12000], [8000,800,16000,16000]]){
     let best = null;
-    for(const lon of cand){
-      if(eastOf(lon,0,0) <= 0 || eastOf(lon,-minLand,0) <= 0) continue;  // Rampe & Hinterland = Land
-      const s = NORDPROBEN.map(n => shoreAt(lon, n));
-      if(s.some(v => v < 300 || v > maxShore)) continue;                 // Küste ausgefranst
-      let seaE = 0;
-      for(let m=3000; m<=90000; m+=3000){ if(eastOf(lon,m,0) < 0) seaE = m; else break; }
-      if(seaE < minSea) continue;
-      // Möglichst gerade Küste bevorzugen, dann möglichst viel offenes Meer
-      const spread = Math.max(...s) - Math.min(...s);
-      const score = seaE - spread*4;
-      if(!best || score > best.score) best = {score, lon};
+    for(const st of sites){
+      if(st.sea < minSea || st.spread > maxSpread || st.shore0 > maxShore) continue;
+      if(!st.hinter.includes(minLand)) continue;                 // Hinterland = Land
+      /* Viel offenes Meer schlägt alles – aber nur bis PAD_SEA_SCAN, weiter
+         fliegt ohnehin keine Erststufe. Danach zählt eine gerade Küste, und
+         zuletzt ein kurzer Weg zum Wasser (Meerblick von der Rampe!). */
+      const score = Math.min(st.sea, PAD_SEA_SCAN) - st.spread*4 - st.inl*2;
+      if(!best || score > best.score) best = {score, lon: st.lon};
     }
     if(best) return best.lon;
   }
-  return cand.length ? cand[0] : 0;                 // Notnagel
+  return coasts.length ? coasts[0] + dLon(1500) : 0;   // Notnagel
 }
 for(const p of PADS) p.lon = _padLonAt(p.lat);
 function padDef(id){ return PADS.find(p=>p.id===id) || PADS[0]; }
@@ -1759,6 +1806,87 @@ function padDir(p){
 /* Winkel der Rampe in der Stations-/Äquatorebene (Station: x=cos a, z=−sin a).
    Die Projektion der Rampe liegt bei atan2(−z, x) = −lon. */
 function padStationAngle(p){ return -(p.lon || 0); }
+/* ---------- Droneship-Korridor: in WELCHE Himmelsrichtung darf man starten? ----------
+   ⚠️⚠️ Ein Droneship braucht Meer UNTER dem Aufschlagpunkt – und wo das liegt,
+   entscheidet die Startrichtung. Von »Schulhof Süd« nach Westen ist bis 616 km
+   nur Kontinent, von der Polarstation nach Osten liegt hinter 56 km Meer ein
+   Riegel Land. Bisher merkte man das erst, wenn der Booster im Gelände aufsetzte
+   (Bug-Report Simon). Diese Funktion tastet die Umgebung EINMAL ab, damit die
+   Halle es vorher sagen kann und das HUD es im Aufstieg mitführt.
+   ⚠️ Der Boden dreht sich in diesem Spiel nicht (die Rampen liegen inertial
+   fest, s. »Sonnenstand & Licht bodennah«) – eine ballistische Bahn bleibt
+   deshalb in ihrer Ebene, und die Bodenspur ist ein exakter GROSSKREIS. Nur
+   darum genügt hier ein Azimut. */
+const DRONE_NEAR   =   6000;   // näher fährt die Barge nicht hinaus (s. dsLocal)
+const DRONE_FAR    = 600000;   // weiter kommt keine Erststufe zurück
+const DRONE_BAND   =  35000;   // schmaler ist ein Meeresband nicht zu treffen
+/* Punkt auf dem Großkreis: Azimut az (rad, 0 = Nord, π/2 = Ost), Bogenlänge s */
+function padGreatCircle(pad, az, s){
+  const up = padDir(pad);
+  const east = new THREE.Vector3().crossVectors(V3(0,1,0), up).normalize();
+  const north = new THREE.Vector3().crossVectors(up, east).normalize();
+  const dir = north.multiplyScalar(Math.cos(az)).addScaledVector(east, Math.sin(az)).normalize();
+  const a = s/LEIBNIZ.R;
+  return up.multiplyScalar(Math.cos(a)).addScaledVector(dir, Math.sin(a)).normalize();
+}
+/* Meeresbänder downrange auf einem Kurs: [[von, bis], …] in METERN */
+function droneBands(pad, az, step){
+  step = step || 4000;
+  const out = []; let start = null;
+  for(let s=DRONE_NEAR; s<=DRONE_FAR; s+=step){
+    const q = padGreatCircle(pad, az, s);
+    if(landH(q.x, q.y, q.z, TERRAIN_OCT_LOCAL) < 0){ if(start === null) start = s; }
+    else if(start !== null){ out.push([start, s-step]); start = null; }
+  }
+  if(start !== null) out.push([start, DRONE_FAR]);
+  return out.filter(b => b[1]-b[0] >= DRONE_BAND);
+}
+/* Aus allen Meeresbändern eines Kurses das BRAUCHBARE heraussuchen.
+   ⚠️ »Brauchbar« heißt nicht »am breitesten«: Ein Band, das erst bei 214 km
+   anfängt, ist schlechter als eines, das direkt vor der Küste beginnt – die
+   Erststufe muss es ja treffen, und je weiter draußen es liegt, desto später
+   muss getrennt werden (= desto weniger Nutzlast). Deshalb `Breite − 2·Beginn`,
+   und Bänder jenseits von DRONE_START zählen gar nicht mehr mit. */
+const DRONE_START = 300000;    // weiter draußen darf ein Band nicht ANFANGEN
+function droneBestBand(bands){
+  let best = null, bs = -Infinity;
+  for(const b of bands){
+    if(b[0] > DRONE_START) continue;
+    const s = (b[1]-b[0]) - 2*b[0];
+    if(s > bs){ bs = s; best = b; }
+  }
+  return best;
+}
+/* Der Korridor einer Rampe: bester Kurs + der zusammenhängende Bereich um ihn
+   herum, auf dem überhaupt ein brauchbares Meeresband liegt. Gecacht – die
+   Abtastung kostet ~2600 landH-Aufrufe (gemessen 7 ms für alle drei Rampen). */
+function droneCorridor(pad){
+  if(pad._dsCorr !== undefined) return pad._dsCorr;
+  const STEP = 10, bnd = [], sc = [];
+  for(let i=0;i<36;i++){
+    bnd[i] = droneBestBand(droneBands(pad, i*STEP*Math.PI/180, 8000));
+    sc[i] = bnd[i] ? (bnd[i][1]-bnd[i][0]) - 2*bnd[i][0] : -Infinity;
+  }
+  // Abstand eines Kurses von OSTEN – dorthin startet man ja (Bahngeschwindigkeit)
+  const dEast = i => Math.abs(((i*STEP-90+540)%360)-180);
+  let bi = -1;
+  for(let i=0;i<36;i++)
+    if(bi<0 || sc[i] > sc[bi] || (sc[i] === sc[bi] && dEast(i) < dEast(bi))) bi = i;
+  if(!bnd[bi]) return (pad._dsCorr = null);
+  /* ⚠️ Zum Korridor gehört nur, was auch WIRKLICH taugt – nicht jede Richtung,
+     in der irgendwo ein Streifen Wasser liegt. Ohne diese Schwelle meldete die
+     Polarstation »alle Richtungen«, obwohl ausgerechnet nach Osten hinter 48 km
+     Meer 130 km Land liegen (genau der gemeldete Fall). */
+  const okAz = i => bnd[i] && sc[i] >= 0.4*sc[bi];
+  let lo = bi, hi = bi;
+  while(okAz((lo+35)%36) && (bi-lo+36)%36 < 17) lo = (lo+35)%36;
+  while(okAz((hi+1)%36) && (hi-bi+36)%36 < 17) hi = (hi+1)%36;
+  return (pad._dsCorr = {az: bi*STEP, from: lo*STEP, to: hi*STEP,
+                         band: bnd[bi], full: (hi-lo+36)%36 >= 33});
+}
+/* Himmelsrichtung in Worten – dafür ist der Korridor ja da */
+const COMPASS = ["Norden","Nordosten","Osten","Südosten","Süden","Südwesten","Westen","Nordwesten"];
+function compassName(azDeg){ return COMPASS[Math.round(((azDeg%360)+360)%360/45)%8]; }
 /* Stationsausbau (Jahresprojekt): Module werden per Rakete hochgebracht.
    Andocken + benötigte Bauteile an Bord → [I] baut das Modul dauerhaft ein. */
 const STATION_MODS = [
@@ -2099,7 +2227,7 @@ const TECH = [
   {id:"future",    name:"Zukunftstechnik",        cost:140, req:["heavy","payload"],    desc:"Atomantrieb – interplanetare Reisen werden komfortabel."},
   {id:"reuse",     name:"Wiederverwendbarkeit",   cost:50,  req:["heavy"],              desc:"Gitterflossen + Landeautopilot: Die erste Stufe landet wie eine Falcon 9 – und bringt ihr Geld zurück! (Ohne Landeplatz wassert sie im Ozean: 50 % Bergungswert.)"},
   {id:"landZone",  name:"Landing Zone",           cost:40,  req:["reuse"],              desc:"Betonierte Landeplattform »LZ-1« neben JEDER Startrampe: Der Booster fliegt per Boostback-Burn zurück zum Startplatz (RTLS) – Punktlandung = 100 % Bergungswert!"},
-  {id:"droneship", name:"Droneship",              cost:60,  req:["landZone"],           desc:"Autonomes Landeschiff »Lies die Anleitung« wartet im Ozean östlich der Rampe: Der Booster darf LÄNGER brennen (späterer Cutoff = mehr Nutzlast) und landet downrange auf See. 90 % Bergungswert."},
+  {id:"droneship", name:"Droneship",              cost:60,  req:["landZone"],           desc:"Autonomes Landeschiff »Lies die Anleitung« fährt downrange in den Ozean hinaus: Der Booster darf LÄNGER brennen (späterer Cutoff = mehr Nutzlast) und landet auf See. 90 % Bergungswert. ⚠️ Es braucht offenes Meer unter dem Aufschlagpunkt – welche Startrichtung deine Rampe dafür hergibt, steht in der Halle beim Landeplatz."},
   {id:"raptorSL",  name:"Raptor (Meereshöhe)",    cost:120, req:["reuse"],              desc:"Vollstrom-Methantriebwerk – das effizienteste Triebwerk seiner Klasse. Schaltet den SUPERHEAVY-Booster frei!"},
   {id:"raptorVac", name:"Raptor (Vakuum)",        cost:150, req:["raptorSL"],           desc:"Die Vakuum-Version mit riesiger Glocke: Isp 380 s bei gewaltigem Schub."},
   {id:"starshipT", name:"Starship",               cost:250, req:["raptorVac"],          desc:"Das beste Vehikel im Spiel: Edelstahl, Bellyflop-Landung [C], Platz für 6 Crew oder mehrere Satelliten. Dazu: Tanker-Variante fürs Auftanken im Orbit – UND der Mechazilla-Startturm, der den Superheavy nach dem Start wieder CATCHT (100 % Bergung). Er steht an BEIDEN großen Rampen: am Äquator-Raumhafen und an der Polarstation."},
@@ -2238,7 +2366,7 @@ const MISSIONS = [
    req:["orbit"], check:s=>s.boosterLanded},
   {id:"lz1",     name:"Punktlandung!", desc:"Boostback wie bei SpaceX: Forsche »Landing Zone«, wähle in der Montagehalle RTLS als Landeplatz und lande die erste Stufe EXAKT auf der Plattform »LZ-1« neben der Rampe. Volle Bergung!", sci:35,
    req:["reuse1"], check:s=>s.lzLanded},
-  {id:"ship1",   name:"Ahoi, Booster!", desc:"Downrange-Landung: Forsche »Droneship«, wähle es als Landeplatz und lande die erste Stufe auf dem Landeschiff »Lies die Anleitung« im Ozean. Der spätere Cutoff schenkt dir ordentlich Nutzlast!", sci:45,
+  {id:"ship1",   name:"Ahoi, Booster!", desc:"Downrange-Landung: Forsche »Droneship«, wähle es als Landeplatz und lande die erste Stufe auf dem Landeschiff »Lies die Anleitung« im Ozean. Der spätere Cutoff schenkt dir ordentlich Nutzlast! 🧭 Die Barge braucht Meer unter dem Aufschlagpunkt: Start in den Korridor deiner Rampe (steht in der Halle), und im Aufstieg zeigt das HUD live, wo der Booster gerade hinfiele.", sci:45,
    req:["lz1"], check:s=>s.shipLanded},
   {id:"catch1",  name:"Mechazilla!", desc:"Fang den Superheavy mit den Turm-Armen: Starship von einer der großen Rampen starten (Raumhafen »Schulhof Süd« oder Polarstation »Skihütte« – nur dort steht der Turm), dann Stufentrennung: Der Autopilot fliegt den Booster per Boostback zurück, und der Turm CATCHT ihn. Trenne, solange der Tank über der orangen Marke steht – dann reicht der Sprit sicher. (Forschung »Starship«)", sci:60,
    req:["reuse1"], check:s=>s.caught},
@@ -10548,8 +10676,20 @@ const VAB = {
         padHtml += `<small style="color:var(--muted)">Der <b>Superheavy</b> fliegt immer zur Rampe zurück – am Raumhafen fängt ihn der Mechazilla-Turm aus der Luft. Plane rund <b>30 % Restsprit</b> für den Boostback ein (orange Marke an der Tankanzeige) und trenne früh genug!</small>`;
       else if(!has("landZone"))
         padHtml += `<small style="color:var(--muted)">Ohne Landeplatz wassert der Booster downrange im Ozean (50 % Bergung). Forschung: »Landing Zone«.</small>`;
-      else if(site==="ship" && has("droneship"))
+      else if(site==="ship" && has("droneship")){
         padHtml += `<small style="color:var(--muted)">Das Droneship fährt schon vor dem Start hinaus – Gebühr 🪙 ${DRONESHIP_FEE} (in den Kosten unten enthalten). Dafür braucht der Booster kein Boostback: Er darf länger brennen, das bringt mehr Nutzlast in den Orbit.</small>`;
+        /* ⚠️⚠️ …aber nur, wenn downrange überhaupt Ozean liegt. Welche
+           Startrichtungen das hergeben, hängt an der Rampe und war nirgends
+           abzulesen – man merkte es erst, wenn der Booster im Gelände aufsetzte
+           (Bug-Report Simon). Deshalb hier der Korridor der GEWÄHLTEN Rampe. */
+        const corr = droneCorridor(pad), kmv = m => (m/1000).toFixed(0);
+        padHtml += corr
+          ? `<div class="stat" style="margin-top:4px"><span>🧭 Start Richtung</span><span style="color:var(--orange);font-weight:700">${
+              compassName(corr.az)} (${corr.from}°–${corr.to}°)</span></div>
+             <div class="stat"><span>🌊 Meer downrange</span><span>${kmv(corr.band[0])}–${kmv(corr.band[1])} km</span></div>
+             <small style="color:var(--muted)">Die Barge braucht offenes Meer unter dem Aufschlagpunkt. Von <b>${pad.name}</b> aus liegt es in diesem Kursbereich; trennst du zu früh oder zu spät, fällt der Booster daneben an Land (60 % statt 90 %). Im Flug zeigt das HUD live, wo er gerade hinfiele.</small>`
+          : `<div style="color:var(--red);font-weight:700;margin-top:4px">⚠ Von dieser Rampe aus liegt downrange kein offenes Meer – hier lohnt sich die Landing Zone.</div>`;
+      }
     }
     // Starship-Frachtraum: sichtbare Füllstandsanzeige, damit die Grenze nicht
     // erst beim Anbauen als Fehlermeldung auftaucht
@@ -12654,6 +12794,8 @@ const Flight = {
     // ausschließlich bei offener Karte – sonst hinge die Linie des letzten
     // Flugs noch in der Szene.
     if(this.boostTrajLine) this.boostTrajLine.visible = false;
+    // Droneship-Peilung: Meeresbänder gehören zur RAMPE, die sich geändert haben kann
+    this._dsBands = null; this._dsPan = null; this._dsPanT = 0; this.dsLocal = null;
     this.statBoosterLanded = false; this.statBoosterRefund = 0;
     this.statLZLanded = false; this.statShipLanded = false; this.statCaught = false;
     this.statComIncome = 0; this.statComN = 0; this.comReached = false;
@@ -14164,6 +14306,86 @@ const Flight = {
     if(has("landZone")) return "rtls";
     return null;
   },
+  /* ---------- 🚢 Droneship-Peilung im Aufstieg ----------
+     ⚠️⚠️ Ob die Barge überhaupt irgendwo liegen KANN, entscheidet sich lange
+     vor der Stufentrennung – nämlich mit Kurs und Brenndauer. Bisher erfuhr man
+     es erst beim Aufsetzen (»🏞 im Gelände«, 60 % statt 90 %), und dann war der
+     Flug gelaufen (Bug-Report Simon). Diese Anzeige rechnet in jedem Frame
+     mit, WO der Booster niederginge, wenn man JETZT trennt, und ob dort Wasser
+     ist. Das ist ehrlicher als eine bloße Himmelsrichtung: Die Bahn hängt an
+     Kurs UND Geschwindigkeit, und genau beides steckt in der Vorhersage.
+     ⚠️ Gerechnet wird mit derselben `predictImpactRel` wie beim Autopiloten und
+     mit exakt der Masse, die `stage()` der abgeworfenen Stufe geben wird
+     (`dry` + `fuelLeft`) – sonst verspricht das HUD etwas anderes, als der
+     Autopilot danach tut. */
+  dronePreview(s){
+    const imp = this.predictImpactRel(
+      {pos:this.pos, vel:this.vel, dry:s.dry, fuel:s.fuelLeft}, this.t);
+    if(!imp || !this.padLocal) return null;
+    const up = this.padLocal.clone().normalize(), d = imp.clone().normalize();
+    const dr = up.angleTo(d)*LEIBNIZ.R;
+    const wet = landH(d.x, d.y, d.z, TERRAIN_OCT_LOCAL) < 0;
+    // Kurs Rampe → Aufschlagpunkt; daraus die Meeresbänder auf DIESER Spur
+    /* ⚠️ Direkt nach dem Abheben liegt der Aufschlagpunkt auf der Rampe – dann
+       gibt es gar keine Richtung, und ein zufälliger Kurs zeigt Meeresbänder
+       an, die mit dem Flug nichts zu tun haben (gemessen: »Meer 214–600 km«
+       beim Blick nach Norden). Bis 3 km downrange zählt deshalb der Kurs, den
+       die Rampe ohnehin empfiehlt. */
+    const tg = d.clone().addScaledVector(up, -d.dot(up));
+    const corr = droneCorridor(this.pad);
+    let az = corr ? corr.az*Math.PI/180 : 0;
+    if(dr > 3000 && tg.lengthSq() > 1e-12){
+      tg.normalize();
+      az = Math.atan2(tg.dot(this.padEastV), tg.dot(this.padNorthV));
+    }
+    /* ⚠️ Die Bänder nur bei echtem Kurswechsel neu abtasten (~75 `landH`-
+       Aufrufe à 12 Oktaven). Im Aufstieg steht der Kurs ohnehin fest. */
+    if(!this._dsBands || Math.abs(az - this._dsBandAz) > 0.03){
+      this._dsBandAz = az; this._dsBands = droneBands(this.pad, az, 8000);
+    }
+    /* ⚠️ Angezeigt wird das Band, in dem man gerade LANDEN würde – erst wenn
+       man in keinem steckt, das anzustrebende. Sonst stand über einem grünen
+       »Wasser bei 10 km« die Zeile »Meer 182–600 km« (die Polarstation hat nach
+       Osten zwei Bänder), und das liest sich wie ein Widerspruch. */
+    const inBand = this._dsBands.find(b => dr >= b[0] && dr <= b[1]);
+    return {dr, wet, band: inBand || droneBestBand(this._dsBands)};
+  },
+  dronePanel(){
+    if(!this.pad || this.booster || this.crashed) return "";
+    const s = this.activeSeg();
+    if(!s || !s.parts.some(id => PARTS[id] && PARTS[id].type==="gridfin")) return "";
+    if(this.boosterSiteEff(s.parts) !== "ship") return "";
+    const corr = droneCorridor(this.pad);
+    const km = m => (m/1000).toFixed(0)+" km";
+    const bandTxt = b => b ? "🌊 Meer <b>"+(b[0]/1000).toFixed(0)+"–"+km(b[1])+"</b> downrange" : "";
+    // Auf der Rampe: nur der Korridor – eine Aufschlag-Vorhersage wäre dort 0 km
+    if(this.landed && !this.flew)
+      return corr ? '<br>🚢 <b>Droneship</b>: Start Richtung <b>'+compassName(corr.az)+
+        '</b> <small style="color:var(--muted)">(Kurs '+corr.from+'°–'+corr.to+'°)</small><br><small>'+
+        bandTxt(corr.band)+'</small>'
+        : '<br>🚢 <b>Droneship</b> <small style="color:var(--red)">– von dieser Rampe aus liegt downrange kein offenes Meer!</small>';
+    if(this.map || leibnizAlt(this.pos, this.t) > 250000) return "";
+    const now = performance.now();
+    if(now - (this._dsPanT||0) > 300){ this._dsPanT = now; this._dsPan = this.dronePreview(s); }
+    const p = this._dsPan;
+    if(!p) return "";
+    let tip;
+    /* ⚠️ Wasser allein genügt nicht: Unter DRONE_NEAR schiebt der Autopilot das
+       Deck ohnehin auf 6 km hinaus (die Barge liegt nicht vor der Hafeneinfahrt)
+       – der Booster käme dann neben ihr nieder. */
+    if(p.dr < DRONE_NEAR)
+      tip = '<b style="color:var(--red)">❌ erst '+km(p.dr)+'</b> – so dicht vor der Küste liegt keine Barge.';
+    else if(p.wet) tip = '<b style="color:var(--green)">✅ Trennung jetzt → Wasser bei '+km(p.dr)+'</b>';
+    else if(p.band && p.dr < p.band[0])
+      tip = '<b style="color:var(--red)">❌ '+km(p.dr)+' – noch LAND.</b> Weiterbrennen bis '+km(p.band[0])+'.';
+    else if(p.band && p.dr > p.band[1])
+      tip = '<b style="color:var(--red)">❌ '+km(p.dr)+' – schon wieder LAND.</b> Zu spät: früher trennen!';
+    else tip = '<b style="color:var(--red)">❌ '+km(p.dr)+' – LAND.</b> Auf diesem Kurs liegt kein Meer'+
+      (corr ? ' – der Korridor ist '+corr.from+'°–'+corr.to+'°.' : '.');
+    return '<br>🚢 '+tip+'<br><small style="color:var(--muted)">'+
+      (p.band ? bandTxt(p.band) : "auf diesem Kurs kein brauchbares Meeresband")+
+      ' · Trennung mit [Leertaste]</small>';
+  },
   /* Ballistische Aufschlag-Vorhersage im Leibniz-Frame (grob, mit Drag):
      liefert den lokalen Auftreffpunkt (Vektor vom Planetenzentrum) oder null.
      ⚠️⚠️ Die Schrittweite kommt aus `ballisticDt` – NICHT wieder auf feste 2 s
@@ -14444,34 +14666,48 @@ const Flight = {
                     imp.clone().sub(this.padLocal).dot(this.padNorthV)).normalize()
               : imp.clone().normalize();
             /* ⚠️⚠️ Seit die Küste prozedural ist, ist »irgendwo östlich« nicht
-               automatisch Wasser. Östlich des Äquator-Raumhafens liegt Meer nur
-               von 4 bis 44 km, dann kommt ein 140 km breiter KONTINENT, danach
-               wieder Ozean von 184 bis 404 km (gemessen mit landH).
-               ⚠️⚠️ Gesucht wird nur so weit, wie der Booster auch STEUERN kann –
-               das war vorher ±40 km und damit blanke Fiktion. Gemessen (Deck ab
-               60 km Höhe künstlich versetzt, sonst identischer Flug):
-               +4/+8 km → **6 m** Abweichung · +15 km → 1,5 km · +25 km → 11,5 km ·
-               −4 km → 1,0 km · −8 km → 5,1 km · −25 km → 22 km. Also
-               `DS_REACH_FAR` = 8 km nach außen, `DS_REACH_NEAR` = 4 km nach
-               innen (weiter fliegen können die Gitterflossen leichter als
-               kürzer). Ein Deck 40 km entfernt hat der Booster nie erreicht –
-               er setzte daneben auf, und weil dort dann auch kein Wasser war,
-               wurde daraus die Landung auf der Wiese, die trotzdem als
-               »🚢 auf dem Droneship« mit 90 % gutgeschrieben wurde. */
-            const DS_REACH_FAR = 8, DS_REACH_NEAR = 4;   // km
+               automatisch Wasser. An der Polarstation liegt nach Osten Meer von
+               6 bis 54 km, dann ein Riegel Land, dann wieder Ozean ab 182 km
+               (gemessen mit landH); am Äquator-Raumhafen war es früher genauso,
+               seit dem Umzug der Rampe (s. `_padLonAt`) ist es dort EIN Band
+               von 6 bis 182 km. Welche Kurse überhaupt taugen, sagen
+               `droneCorridor` (Halle) und `dronePanel` (HUD im Aufstieg). */
+            /* ⚠️⚠️ ERST GAR NICHT VERSCHIEBEN, WENN DA SCHON WASSER IST. Genau
+               daran ist die Barge bisher gescheitert: Die Suche verlangte
+               `landH < −0.002` (≈ 1 km vor der Küste), der Aufschlagpunkt lag
+               aber bei −0.0011 – also im Meer, nur küstennah. Damit fuhr das
+               Deck **7 km** weg von einem völlig brauchbaren Punkt, der Booster
+               kam ihm nur bis auf 2 970 m nach und die Landung wurde als
+               »🌊 GEWASSERT« mit 50 % verbucht statt als Droneship-Landung mit
+               90 % (Bug-Report Simon, Start nach Osten von der Polarstation:
+               »er kommt im Wasser runter und sagt Booster gewässert«). Eine
+               Barge darf 800 m vor der Küste liegen – das URTEIL beim Aufsetzen
+               zählt ebenfalls ab `landH < 0`, jetzt sind beide einer Meinung.
+               DS_KEEP ist nur der Saum, der verhindert, dass das Deck halb im
+               Strand steckt. */
+            const DS_KEEP = -0.0006;              // ~250 m vor der Küste reicht
+            const DS_FIND = -0.002;               // gesucht wird in tieferem Wasser
+            /* ⚠️⚠️ …und die Suche darf nur so weit gehen, wie der Booster dem
+               Deck auch FOLGEN kann. Gemessen (Deck bei 24 km Höhe künstlich
+               versetzt, sonst identischer Flug): 0 km → 11–14 m Abweichung ·
+               2 km → 23–27 m · 4 km → 52–195 m (an der LMG-Rampe damit schon
+               daneben) · 6 km → 1 753–2 187 m · 8 km → gar nicht mehr getroffen.
+               Die alten 8 km stammen aus einer Messung ab 60 km Höhe und waren
+               für den Endanflug schlicht zu optimistisch. */
+            const DS_REACH_FAR = 3, DS_REACH_NEAR = 3;   // km
             let eastT = V3(0,1,0).cross(p);
             eastT = eastT.lengthSq() < 1e-9 ? this.padEastV.clone() : eastT.normalize();
-            const wet = q => landH(q.x, q.y, q.z, TERRAIN_OCT_LOCAL) < -0.002;
+            const hAt = q => landH(q.x, q.y, q.z, TERRAIN_OCT_LOCAL);
             const p0 = p.clone();
             const shift = s => p0.clone().addScaledVector(eastT, s/LEIBNIZ.R).normalize();
-            if(!wet(p)) for(let k=1; k<=DS_REACH_FAR; k++){
+            if(hAt(p) >= DS_KEEP) for(let k=1; k<=DS_REACH_FAR; k++){
               const a = shift(k*1000);
-              if(wet(a)){ p = a; break; }
+              if(hAt(a) < DS_FIND){ p = a; break; }
               // nach innen nur begrenzt – und nur, solange das Deck östlich der Rampe bleibt
               if(k <= DS_REACH_NEAR){
                 const c2 = shift(-k*1000);
                 if(c2.clone().multiplyScalar(LEIBNIZ.R).sub(this.padLocal).dot(this.padEastV) > 6000
-                   && wet(c2)){ p = c2; break; }
+                   && hAt(c2) < DS_FIND){ p = c2; break; }
               }
             }
             b.tgt = p.multiplyScalar(LEIBNIZ.R);
@@ -20183,6 +20419,7 @@ const Flight = {
           (bd>=1e6 ? (bd/1000).toLocaleString("de-DE",{maximumFractionDigits:0})+" km" : (bd/1000).toFixed(0)+" km")+
           '</b> <small style="color:var(--muted)">(Scan unter 1000 km)</small>';
       })()}
+      ${this.dronePanel()}
       ${(()=>{ // 🎯 Orbit-Ziel: Startfenster (Rampe) bzw. Anflug-Tipps (Flug)
         let out = "";
         if(this.landed && !this.flew && this.pad && this.pad.lat!==0){

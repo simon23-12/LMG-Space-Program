@@ -258,3 +258,195 @@ das Zusehen interessant. Kosten gemessen: **0,02 ms je `predict()`** (das selbst
 | 2×XL Trennung 100 km / 2200 m/s RTLS | landed, 22 m (vorher Crash) |
 | Sweep 54 synthetische Trennzustände | 0 Crashes (vorher 1) |
 | Konsole (Halle, Rampenbau eq/polar/lmg, Flug, Karte) | fehlerfrei |
+
+---
+
+## 2026-08-09 – Droneship: Rampe ans offene Meer, Korridor-Anzeige, Deck-Bugfix
+
+Alles in `index.html`. Zwei Bug-Reports von Simon (»Droneship-Landung führt zu
+Gelände-Notlandung, wenn ich zu weit nach Osten fliege« · »von der Polarstation
+kommt er im Wasser runter und sagt Booster gewässert«) plus zwei Wünsche
+(Hinweis an der Rampe, Indikator im Aufstieg).
+
+Gemeinsame Wurzel: Die Barge fährt zum vorhergesagten Aufschlagpunkt und braucht
+dort Meer. Wo Meer liegt, hängt an Rampe, Kurs und Trennzeitpunkt – und davon war
+nichts sichtbar, bis der Booster aufsetzte.
+
+### 1. `wet()`-Saum: Deck fuhr aus gutem Wasser weg (BUGFIX, hohe Priorität)
+
+**Symptom:** Start nach Osten von der Polarstation, Droneship gewählt. Der Booster
+kommt sichtbar **im Wasser** nieder, wird aber als »🌊 GEWASSERT« mit 50 % verbucht
+statt als Droneship-Landung mit 90 %.
+
+**Ursache:** Die Wassersuche in `updateBooster` verlangte `landH < −0.002`
+(≈ 1 km vor der Küste). Der Aufschlagpunkt lag bei `landH = −0.0011` – also im
+Meer, nur küstennah. Damit galt er als »nicht nass«, und das Deck wurde **7 km**
+weggeschoben. Mitgeschnitten über den ganzen Sinkflug: Abstand Deck ↔ Vorhersage
+konstant 7000 m, `landH` an der Vorhersage −0.0011…−0.0005, am Deck −0.0021.
+Der Booster kam dem Deck nur bis auf **2 970 m** nach → Urteil »gewässert«.
+Das URTEIL beim Aufsetzen (`inWater`) zählt dagegen ab `landH < 0` – Suche und
+Urteil waren also verschiedener Meinung.
+
+**Fix:** Zwei getrennte Schwellen, und gar nicht erst verschieben, wenn da schon
+Wasser ist:
+
+    const DS_KEEP = -0.0006;   // ~250 m vor der Kueste reicht der Barge
+    const DS_FIND = -0.002;    // gesucht wird nur in tieferem Wasser
+    if(hAt(p) >= DS_KEEP) for(let k=1; k<=DS_REACH_FAR; k++){ … }
+
+### 2. `DS_REACH_FAR` 8 → 3 km (BUGFIX)
+
+Die alten 8 km stammten aus einer Messung, bei der das Deck ab **60 km** Höhe
+versetzt wurde. Unter 25 km ist das Deck aber eingefroren, und dort trägt die
+Endanflug-Regelung viel weniger weit. Neu gemessen (Deck bei 24 km künstlich
+versetzt, sonst identischer Flug; Zahl = Abweichung beim Aufsetzen):
+
+| Versatz | eq | polar | LMG |
+|---|---|---|---|
+| 0 km | 11 m | 14 m | 14 m |
+| 2 km | 23 m | 23 m | 27 m |
+| 4 km | 52 m | 55 m | **195 m** (Deck verfehlt) |
+| 6 km | **1 753 m** | **1 846 m** | **2 187 m** |
+| 8 km | gar nicht getroffen | dito | dito |
+
+Die Erkennungsschwelle beim Aufsetzen ist 130 m ⇒ `DS_REACH_FAR = DS_REACH_NEAR = 3`.
+
+### 3. Rampensuche: `_padLonAt` sucht jetzt OFFENES MEER (Wunsch Simon)
+
+**Symptom:** Vom Äquator-Raumhafen nach Osten liegen nur 40 km Meer, dann
+134 km Kontinent, dann wieder Ozean. Jede Trennung, die den Booster zwischen
+40 und 176 km downrange bringt (also der ganze normale Bereich), endete an Land.
+
+**Zwei Ursachen in `_padLonAt`:**
+
+1. Die Meeresbreite wurde nur **90 km weit** und über die **Tangentialebene**
+   gemessen (`up*R + east*e`, normalisiert). Bei R = 600 km entspricht e = 600 km
+   nur 45° statt der 57° von 600 km Bogen – jenseits weniger Zehner-km ist das
+   schlicht falsch. Jetzt: Großkreis-Walk bis `PAD_SEA_SCAN = 600 km`.
+2. Der Versatz landeinwärts war fest **1,5 km**. Genau das sortierte die guten
+   Küsten aus: 1,5 km hinter der Wasserkante liegt man oft noch auf einer Nehrung,
+   und dann ist die Küste über ±10 km Nord ausgefranst. Jetzt wird
+   `PAD_INLAND = [1500, 2500, 3500, 5000, 7000, 10000]` mitdurchsucht.
+
+Kriterien neu als `[minSea, minLand, maxSpread, maxShore]`, gestaffelt:
+`[[150000,5000,7000,6000], [60000,5000,8000,9000], [25000,2500,10000,12000], [8000,800,16000,16000]]`;
+Score `min(sea, PAD_SEA_SCAN) − spread*4 − inl*2` (der Inland-Term hält die Rampe
+am Wasser, solange das nichts kostet). Metriken EINMAL je Standort rechnen, nicht
+je Stufe – `landH` ist der teure Teil.
+
+**Ergebnis (gemessen):**
+
+| Rampe | Länge vorher → nachher | Ozean nach Osten |
+|---|---|---|
+| LMG-Startplatz (55° N) | 36,58° (unverändert) | 666 km |
+| Äquator-Raumhafen (0°) | **287,98° → 271,81°** | **40 km → 182 km** |
+| Polarstation (86° N) | 103,34° (unverändert) | 56 km |
+
+Der Äquator-Raumhafen wandert damit ~170 km nach Osten, an die Ostküste
+desselben Kontinents. Nachgemessen: Es gibt am 0°-Breitenkreis überhaupt nur
+**6 Ost-Küsten**; ohne die Inland-Suche besteht davon nur die alte den
+Qualitätstest. Bei 86° gibt es keinen Standort mit mehr als 56 km – die
+Polarstation bleibt deshalb, wo sie ist (dort hilft nur der Korridor, s. u.).
+
+**Kosten & Nebenwirkungen geprüft:** Rampensuche **17 ms** für alle drei
+(einmalig beim Laden). Wasserkante am neuen Äquator-Standort 5,1 km statt 1,5 km
+östlich; im Bild (Blick nach Osten von der Rampe) ändert das die Meeresfläche von
+**35,4 % auf 33,4 %** – zum Vergleich hat der LMG-Startplatz 30,2 %. Küstenlinie
+über ±20 km Nord: 5650/4050/5050/3300/5150 m, also **gerader** als an den anderen
+beiden Rampen. Startfenster unverändert: Ziel steht beim Start bei **330,2°** (der
+dokumentierte Wert) – `padStationAngle` rechnet ja aus `lon`.
+
+### 4. Droneship-Korridor (NEU, Wunsch Simon)
+
+Neue Funktionen direkt nach `padStationAngle`:
+
+- `padGreatCircle(pad, az, s)` – Punkt auf dem Großkreis (az: 0 = Nord, π/2 = Ost).
+  ⚠️ Zulässig, weil sich der Boden im Spiel nicht dreht (Rampen inertial fest) –
+  eine ballistische Bahn bleibt in ihrer Ebene, die Bodenspur ist ein Großkreis.
+- `droneBands(pad, az, step)` – Meeresbänder downrange als `[[von,bis], …]` in m,
+  zwischen `DRONE_NEAR = 6 km` und `DRONE_FAR = 600 km`, erst ab `DRONE_BAND = 35 km`
+  Breite.
+- `droneBestBand(bands)` – Bewertung `Breite − 2·Beginn`, Bänder ab
+  `DRONE_START = 300 km` zählen nicht mehr. ⚠️ NICHT einfach das breiteste: Ein
+  Band ab 214 km ist schlechter als eines direkt vor der Küste, weil man es
+  treffen muss und später trennen = weniger Nutzlast.
+- `droneCorridor(pad)` – 36 Kurse à 10°, bester Kurs (Gleichstand → näher an Ost)
+  plus der zusammenhängende Bereich darum mit `score ≥ 0.4·bestScore`. Gecacht
+  auf `pad._dsCorr`, **7,5 ms** für alle drei Rampen.
+  ⚠️ Ohne die 0,4-Schwelle meldete die Polarstation »alle Richtungen«, obwohl
+  ausgerechnet nach Osten hinter 48 km Meer 130 km Land liegen.
+- `compassName(azDeg)` – Himmelsrichtung in Worten.
+
+**Ergebnis:**
+
+| Rampe | bester Kurs | Korridor | Meer downrange |
+|---|---|---|---|
+| LMG-Startplatz | 90° Osten | 20°–150° | 6–600 km |
+| Äquator-Raumhafen | 90° Osten | 80°–160° | 6–182 km |
+| Polarstation | 60° Nordosten | 340°–70° | 6–600 km |
+
+Die Polarstation ist der Fall, in dem der Korridor wirklich etwas rettet: Bei
+86° Breite ist die Bahnneigung praktisch kursunabhängig (cos i = cos φ · sin A →
+86,0° bei Ost, 86,5° bei Kurs 60°). Man kann dort also gefahrlos nach Nordosten
+starten und hat 600 km Ozean statt eines 48-km-Streifens.
+
+### 5. Anzeige in der Halle (`VAB.renderInfo`)
+
+Unter der Droneship-Zeile stehen zwei `stat`-Zeilen (»🧭 Start Richtung« /
+»🌊 Meer downrange«) plus Erklärtext mit dem Rampennamen. Gibt es gar keinen
+Korridor, steht dort in Rot, dass sich hier die Landing Zone lohnt.
+
+### 6. Peilung im Aufstieg (`Flight.dronePreview` / `dronePanel`, NEU)
+
+Eingehängt in `hudRight` als `${this.dronePanel()}`. Erscheint nur bei
+Gitterflossen in der aktiven Stufe **und** `boosterSiteEff() === "ship"`
+(geprüft: RTLS, Superheavy, ohne Gitterflossen, Karriere ohne Forschung → alle leer).
+
+- **Auf der Rampe:** Korridor + Meeresband.
+- **Im Aufstieg:** `predictImpactRel` mit exakt der Masse, die `stage()` der
+  abgeworfenen Stufe geben wird (`dry` + `fuelLeft`) → wo ginge der Booster
+  nieder, wenn man JETZT trennt, und ist dort Wasser? Das ist ehrlicher als eine
+  bloße Himmelsrichtung: Die Bahn hängt an Kurs UND Geschwindigkeit.
+
+Gemessener Verlauf (Äquator-Raumhafen, Start nach Osten):
+
+| Resttank | Anzeige |
+|---|---|
+| Rampe | 🚢 Start Richtung Osten (80°–160°) · Meer 6–182 km |
+| 90 % | ❌ 0 km – noch LAND. Weiterbrennen bis 6 km. |
+| 70 % | ❌ erst 2 km – so dicht vor der Küste liegt keine Barge. |
+| 50 % | ✅ Trennung jetzt → Wasser bei 10 km |
+| 30 % | ✅ Trennung jetzt → Wasser bei 61 km |
+| 10 % | ❌ 289 km – schon wieder LAND. Zu spät: früher trennen! |
+
+Drei Fallen, alle gemessen und behoben:
+
+- Bei `dr < 3 km` gibt es keine Richtung (der Aufschlagpunkt liegt auf der Rampe);
+  ein zufälliger Kurs zeigte »Meer 214–600 km« (Blick nach Norden). Unter 3 km
+  gilt deshalb der Kurs aus `droneCorridor`.
+- Angezeigt wird das Band, in dem man gerade LANDEN würde (`inBand`), erst sonst
+  das anzustrebende – vorher stand über einem grünen »Wasser bei 10 km« die Zeile
+  »Meer 182–600 km« (die Polarstation hat nach Osten zwei Bänder).
+- Wasser allein genügt nicht: Unter `DRONE_NEAR` schiebt der Autopilot das Deck
+  ohnehin auf 6 km hinaus, der Booster käme daneben nieder → eigener ❌-Zweig.
+
+Kosten: `predictImpactRel` + ~75 `landH`, Letzteres nur bei Kurswechsel > 0,03 rad,
+das Ganze gedrosselt auf 300 ms Echtzeit → **0,053 ms** je Neuberechnung.
+Reset von `_dsBands` / `_dsPan` / `dsLocal` in `Flight.start()` (die Bänder gehören
+zur RAMPE, die zwischen zwei Flügen gewechselt haben kann).
+
+### Regressionsstand
+
+| Test | Ergebnis |
+|---|---|
+| Droneship eq, Trennung 30/24/18 % | 🚢 Deck, 18/17/6 m (24 % war vorher Gelände) |
+| Droneship eq, Trennung 12 % (293 km) | 🏞 Gelände – ehrlich, HUD warnt vorher |
+| Droneship polar, Trennung 30 % | 🚢 Deck, 18 m (**vorher »gewässert«, 50 %**) |
+| Droneship polar, Trennung 18/12 % | 🚢 Deck, 14/11 m |
+| Droneship polar, Trennung 24 % (126 km) | 🏞 Gelände – ehrlich (Landriegel) |
+| Droneship LMG, Trennung 30/24/18/12 % | 🚢 Deck, 18/17/14/11 m |
+| RTLS eq + polar, 32 % / 26 % | 🎯 Punktlandung auf der LZ |
+| Superheavy+Starship eq / polar, 30 % | 🦾 gecatcht |
+| Startfenster-Peilung eq | Ziel bei 330,2° (unverändert) |
+| Bodenszene eq/polar/lmg | `coast`, Start 29/103/66 ms, 260/0/260 Bäume |
+| Konsole (Halle, Flug, alle drei Rampen) | fehlerfrei |
