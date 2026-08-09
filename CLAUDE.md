@@ -1521,7 +1521,26 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
 - **Funknetz:** `commCheck(stack,pos,t)` – bemannt immer ok; Sonde: Leibniz-SOI ok, sonst Antenne nötig + `commRelays()` (1 = inneres System <2.6e10 m Sonnenabstand, 3 = Newton). Ohne Signal: `commDead` blockt Rotation/Schub/Z/X. Relais = Sat mit Antenne+Solar via [N] (`Game.relays`).
 - **Anomalien:** `ANOMALIES` (8 Stück, `dir` = Einheitsvektor körperfest). Leuchtfeuer-Meshes (`anomalyMeshes`) pro Frame auf Oberfläche. Entdeckung in `onLanded(b)`: Winkel < 0,25 rad. `Game.anomaliesFound`.
 - **LMG-Flaggen (»erobern«):** `Game.flags` = `[{body:<SCHLÜSSEL>, dir:[x,y,z]}]`. ⚠️ Gespeichert wird der Schlüssel aus `BODY_BY_NAME()` ("MONTI"), NICHT `b.name` – sonst findet `start()` den Körper beim Laden nicht wieder; dafür gibt es `bodyKey(b)`. `Flight.start()` baut alle Meshes neu (`flagObjs`, positioniert pro Frame wie die Anomalien), Sandbox/Tutorial bekommen eine leere Liste. Mission `flagMonti` (req montiLand), Sektion »🚩 LMG-Flaggen« in der Missionszentrale.
-- **Orbit-Inventar:** `Game.assets` ({kind:"ship"|"sat"|"tanker"|"wreck"|**"rover"**, body, alt, phase, name, crew?, **stack, fuel[], srb[], charge**}) – on rails via `assetPos/assetVel`; ⚠️ **`kind:"rover"` liegt auf KEINER Bahn**, sondern körperfest über `dir:[x,y,z]` auf der Oberfläche (eigener Zweig in `assetPos`/`assetVel`, s. »Rover«) – gespawnt in `spawnAssets()` (jedes Objekt bekommt dort auch einen **Kartenmarker** via `Flight.mkMarker`, sichtbar nur in der Karte – vorher war ein geparkter Tanker dort ein unsichtbarer Punkt im Nichts). Sats persistieren bei [N] (Cap 12), **Schiffe** (Cap 8) / Tanker / Wracks bei endFlight im All. Rettung `checkRescue()`: Kapsel < 40 m & < 4 m/s → Crew umsteigen; Landung auf Leibniz → `rescueLanded` + Status bereit (in `onLanded`).
+- **Orbit-Inventar:** `Game.assets` ({kind:"ship"|"sat"|"tanker"|"wreck"|**"rover"**, body, alt, phase, name, crew?, **stack, fuel[], srb[], charge**}) – on rails via `assetPos/assetVel`; ⚠️ **`kind:"rover"` liegt auf KEINER Bahn**, sondern körperfest über `dir:[x,y,z]` auf der Oberfläche (eigener Zweig in `assetPos`/`assetVel`, s. »Rover«) – gespawnt in `spawnAssets()` (jedes Objekt bekommt dort auch einen **Kartenmarker** via `Flight.mkMarker`, sichtbar nur in der Karte – vorher war ein geparkter Tanker dort ein unsichtbarer Punkt im Nichts). Sats persistieren bei [N] (Cap 12), **Schiffe** (Cap 8) / Tanker / Wracks bei endFlight im All. Rettung `checkRescue()`: **bemanntes Schiff** (`isCrewedStack` – nicht mehr nur `type:"pod"`, sonst wäre ausgerechnet das Starship mit 6 Plätzen kein Rettungsfahrzeug) < 40 m & < 4 m/s → Crew umsteigen; Landung auf Leibniz → `rescueLanded` + Status bereit (in `onLanded`).
+
+### 🆘 Verschollene im All (`LOST_CREW` / `spawnLostCrew` / `Game.lostRescued`)
+Fünf Astronaut*innen früherer Programme treiben in Leibniz-Orbits (140 · 320 · 700 · 1400 ·
+2400 km, kreisförmig – `assetPos` kennt nichts anderes). Freigeschaltet mit der ersten
+Rettung (`rescue1`); `spawnLostCrew()` legt die Wracks an (idempotent über `a.lost`) und wird
+sowohl in `checkMissions` beim Abschluss von `rescue1` als auch in `migrateGame` gerufen.
+- ⚠️⚠️ **BEWUSST KEINE `MISSIONS`-Einträge.** Fünf davon würden die 1–3 Vertragsplätze der
+  Hauptlinie belegen, und eine Rettung ist Gelegenheitsarbeit: Man fliegt hoch und nimmt mit,
+  wen man erreicht. Sie stehen deshalb als eigener Abschnitt in der Missionszentrale (wie
+  Nebenverdienste und Flaggen) und lösen beim Landen selbst aus.
+- ⚠️⚠️ **Sie bringen GELD und einen sehr erfahrenen Menschen in den Kader – aber KEINE
+  Wissenschaft** (Wunsch Simon). Begründung steht im Code: Eine Rettung ist kein Experiment,
+  man lernt nichts Neues über das Sonnensystem. `onLanded` unterscheidet deshalb zwei Fälle –
+  eigene gestrandete Crew wie bisher (+3 XP, +25 🧪 je Person), Verschollene: `Game.funds +=
+  cash`, neuer `Game.roster`-Eintrag mit 25–40 XP (Veteran*in bis LEGENDE), 0 🧪.
+- ⚠️ **Wracks mit Crew sind über [Z] anwählbar** (`targetList`, `kind:"wreck"`) – ohne Ziel
+  gibt es weder das rosa Anflug-✛ noch den ◆-Marker noch die HUD-Zielzeile, und man sucht
+  eine 40-m-Kapsel in einem 600-km-Orbit von Hand (Bug-Report Simon). Angeboten werden nur
+  Wracks um den Körper, in dessen Sphäre man gerade steckt.
 
 ### Orbitale Tankstellen (`checkTanker` / `pumpFromAsset` / `pumpToAsset`)
 Ein geparkter Tanker heißt **»Tanker ⛽ #1«, »#2« …** (`nextTankerName()` vergibt die
@@ -1599,7 +1618,27 @@ Statt einfarbiger Kugel eine Photosphäre, alles analytisch (kein Texel Speicher
 ## Optik & Docking-Details
 - **Lens-Flare:** `#lensflare`-Canvas (2D-Overlay über flight3d, VOR den HUD-Divs im DOM = unterm HUD), `Flight.drawLensflare(w,h)` pro Frame nach dem Render: Sonne via `world.position.project(camera)` projizieren, Verdeckungs-Check gegen LEIBNIZ+MOONS (Segment Schiff→Sonne vs. R), Kern+8 Spikes an der Sonnenposition, Ghost-"Blasen" (Radial-Gradient + dünner Ring) entlang der Achse Sonne→Bildmitte, `globalCompositeOperation="lighter"`, in Atmosphäre gedimmt, in der Karte aus. Der In-Szene-`sunGlow` ist dafür klein (SUN.R*9). **Überblendung:** Flare dimmt auf min. 30 %, wenn die Sonne bildschirmnah hinterm Schiff steht (Schiff = Szenen-Ursprung projiziert) – sonst verschwindet die Rakete im Gegenlicht; zusätzlich `dim *= Flight.dayLight` (nachts kein Flare).
 - **Tag/Nacht am Boden:** Spieluhr (24-h-Tag, Start 08:00, `clockStr`) steuert Stand UND Helligkeit der Sonne – Details und Gotchas im Abschnitt **»Sonnenstand & Licht bodennah«** (dort auch die Ratenbegrenzung `SUN_SLEW` und warum `dayL` aus der Sonnenhöhe über dem SCHIFF kommt). Wirkt auf sunLight.intensity **und -RICHTUNG** (`groundSunDir`) sowie die **POSITION der sichtbaren Sonne** (`sunScenePos` → sunGlow + Lens-Flare), ambLight/fillLight, Himmelsfarbe/Sterne, sunGlow-Opacity, Meer und Wolken. Wer auf der Rampe vorspult, erlebt Abend/Nacht/Morgen. Rein visuell – Physik unberührt.
-- **Portgenaues Docking:** `dockNow()` snappt das Schiff EXAKT Port-an-Port: Stations-Port auf +X (Andockring x≈16.2, Station rotiert nie), `dockPortTop()` = Oberkante des »Klette«-Teils im Stack → `dockOffset = X*(16.2 + dockTop − H/2)`, Nase per `setFromUnitVectors` auf −X. `updateAutoDock` fliegt den ANFLUGPUNKT 8 m vor dem Port an (nicht das Stationszentrum) und dockt bei < 10 m/< 3 m/s – so bleibt der finale Snap unsichtbar klein.
+- **Portgenaues Docking:** `dockNow()` snappt das Schiff EXAKT Port-an-Port: Stations-Port auf +X (Andockring x≈16.2, Station rotiert nie), `dockPortTop()` = Oberkante des »Klette«-Teils im Stack → `dockOffset = X*(16.2 + dockTop − H/2)`, Nase per `setFromUnitVectors` auf −X.
+  - ⚠️⚠️ **Das STARSHIP hat seinen Port in der NASE** (`dockPort:true`, August 2026, Wunsch
+    Simon: »damit ich auch mit Starship die Station ausbauen kann«). Sie besteht dafür aus
+    ZWEI Halbschalen an Scharnieren (`nosePivot`, LatheGeometry mit halbem `phiLength` –
+    geschlossen exakt dieselbe Ogive wie vorher), die beim Andocken um `NOSE_OPEN` = 1,25 rad
+    aufklappen und den Koppelring freigeben; animiert in `frame()` gegen `docked || autoDock`,
+    genau wie Flaps und Mechazilla-Arme. Vorbild ist die Bugklappe der Crew Dragon.
+    Gemessen: geschlossen decken die Halbschalen zusammen x ±7 (volle Ogive), offen stehen
+    sie bei x ±2,3…21,5 und lassen den Ring (r 2,94) im Höhenband komplett frei (engster
+    Abstand zur Achse dort 6,7).
+  - ⚠️⚠️ **`hasDockPort` / `starshipNoseFree`: Der Nasen-Port zählt NUR, wenn über dem
+    Starship nichts mehr steht.** Was darüber sitzt, ragte beim Andocken durch den Koppelring
+    in die Station – anders als bei einer »Klette«, die ja immer das oberste Teil ist. Wer
+    dort trotzdem stapeln will, setzt eine »Klette« obendrauf (sie wird dann zum Port); der
+    normale Weg ist der Frachtraum. Verifiziert: `[lab, starship]` → Port ja (Labor reist im
+    Rumpf) · `[lab, starshipTank]` → Port NEIN (Tanker hat `bay:0`, das Labor stapelt) ·
+    `[dock, lab, starship]` → Port ja.
+  - ⚠️ **`step()` prüft auch ANGEDOCKT die Missionen** (und lässt die EVA laufen): Der
+    `docked`-Zweig kehrt vorzeitig zurück, der `checkMissions()`-Aufruf am Ende wird also nie
+    erreicht, solange das Schiff an der Station hängt. Ein mit [I] eingebautes Modul löste
+    seine Mission deshalb erst NACH dem Abdocken aus. Dieselbe Falle wie im `landed`-Zweig. `updateAutoDock` fliegt den ANFLUGPUNKT 8 m vor dem Port an (nicht das Stationszentrum) und dockt bei < 10 m/< 3 m/s – so bleibt der finale Snap unsichtbar klein.
 
 ## Satelliten-Aufträge, PEZ-Dispenser & Crew-Auswahl
 - **Satelliten-Aufträge (endlos, Geld-Farm):** `Game.satContracts` (immer 2 offen, `topUpSatContracts()`/`genSatContract()`: LEO/MEO/Polar/GEO mit 700–1600 🪙, lustige Firmen aus `SAT_FIRMS`), freigeschaltet mit Tech `payload` (`satContractsUnlocked()`). Erfüllen: **Kommerz-Satellit `satK` »Werbefunk«** (type "sat", 380 🪙, passt in Buchten) im geforderten Band aussetzen [N] → `satContractMet(c,o,inc)` prüft Pe UND Ap im Band (+incMin/GEO), Prämie in `deploySpecialSat`, Auftrag respawnt sofort. Asset kriegt `com:true` → **passives Einkommen** `COM_INCOME` = **200 🪙** pro com-Sat (`settleCrewAndAssets` → `statComIncome`, Zeile im Flugbericht). ⚠️⚠️ **Aber NUR nach einem Flug, der über `COM_ALT_MIN` (70 km = Atmosphärenrand) hinauskam.** Vorher zahlte JEDER beendete Flug – Rakete zünden, 2 km hüpfen, landen, kassieren, zehn Sekunden pro Runde (Bug-Report Simon). Der alte Deckel gegen »übernehmen → sofort beenden« (`fromAsset`) stand schon da und war zu eng gefasst; die Höhe ist der ehrliche Test, denn dorthin kommt nur eine Rakete, die auch gebaut und bezahlt werden musste. Weil ein Flug jetzt Arbeit ist, ist er auch mehr wert: 40 → 200 🪙. Gemessen (2 Werbe-Sats): 3 km → 0 · 69 km → 0 · **120 km → 400** · übernommenes Objekt → 0. ⚠️ `COM_INCOME`/`COM_ALT_MIN` sind die EINE Quelle für Auszahlung, Missionszentrale, Bauteil-Text und Flugbericht; der Bericht nennt bei 0 🪙 auch den GRUND (`statComN`/`comReached`). Sektion »📡 Satelliten-Aufträge« oben in `renderMissionControl`; Karten-Zielringe der Aufträge erscheinen NUR mit satK an Bord (`buildGoalRings`).
@@ -1623,7 +1662,15 @@ Statt einfarbiger Kugel eine Photosphäre, alles analytisch (kein Texel Speicher
   `satMonti` erfüllt; dieselben Sats in 200-km-Leibniz-Bahn ⇒ `satM` false, `sat1` erfüllt.
 - ⚠️⚠️ **[N] setzt den OBERSTEN Satelliten im Stack aus** (`Flight.nextSatToDeploy()`), also genau den, der in der Montagehalle ganz oben steht. Vorher lief die Suche über `this.v.segs`, und `VAB.segments()` baut die Segmente von UNTEN nach oben – `sg.parts.find(...)` lieferte damit den UNTERSTEN. Wer »Wolkengucker« über »Werbefunk« baute, bekam auf [N] den Werbefunk; die Wetter-Mission blieb offen und sah aus, als würde sie nicht auslösen (Bug-Report Simon). Die Methode bildet die Stack-Position auf die Segment-Nummer ab (Zählweise von `segments()` nachgebaut), damit bei Satelliten in VERSCHIEDENEN Stufen die Leermasse vom richtigen Segment abgezogen wird.
 - ⚠️ **Der »noch N an Bord«-Hinweis steht ganz am ENDE von `deploySpecialSat`**, nach allen Zweigen: Teleskop, Durchmusterung und erfüllter Kommerz-Auftrag ERSETZEN `msg` komplett und hätten ihn sonst verschluckt. Genau so verschwand er im Bug-Report – der Werbefunk meldete seine Prämie, dass der Wettersatellit noch an Bord war, stand nirgends.
-- **PEZ-Dispenser (Starship):** `satInStarship(stack,id)` – liegt ein Starship **mit Frachtraum** im Stack, belegen `type:"sat"`-Teile KEINE Stack-Höhe (`stackHeight`) und werden nicht gemalt (reisen im Frachtraum); `deploySpecialSat` wirft sie dann SEITLICH aus (+Z körperfest, 1,4 m/s, »noch N im Frachtraum«-Meldung) statt nach oben – mehrere [N] = Starlink-Stil.
+- **PEZ-Dispenser (Starship):** `cargoInStarship(stack,id)` – liegt ein Starship **mit Frachtraum** im Stack, belegen Satelliten, der **Rover** und alles, **was auch in eine Servicebucht passt** (`BAY_FITS`: Batterie, Solar, Sondenkern, Antenne, Labor, Rechner) KEINE Stack-Höhe (`stackHeight`) und werden nicht gemalt (reisen im Frachtraum); `deploySpecialSat` wirft Satelliten dann SEITLICH aus (+Z körperfest, 1,4 m/s, »noch N im Frachtraum«-Meldung) statt nach oben – mehrere [N] = Starlink-Stil.
+  - ⚠️ Dass die **Bucht-Teile** mitreisen, ist seit August 2026 so und hat einen konkreten
+    Grund: Es sind genau die Kleinteile, aus denen die STATIONSMODULE gebaut werden. Oben auf
+    die Nase gestapelt steckten sie beim Andocken in der Station, weil der Koppelring des
+    Starships IN der Nase sitzt (s. »Portgenaues Docking«). Es ist dieselbe Regel wie bei der
+    Servicebucht, nur eine Nummer größer – ein Frachtraum ist nichts anderes.
+  - ⚠️ `VAB.bayError` wiegt deshalb ALLES, was per `cargoInStarship` im Rumpf reist, gegen
+    `bay` (2500 kg) – sonst wären Bucht-Teile im Starship Teile ohne Höhe UND ohne
+    Massengrenze. Der Rover belegt den Frachtraum weiterhin allein.
 - ⚠️ **Der Frachtraum ist begrenzt** (`PARTS[..].bay` in kg, geprüft von `VAB.bayError` über `capError`): Starship **2500 kg** (≈ 11 »Werbefunk«), Tanker-Starship **0** – bei ihm sind da die Tanks, Satelliten stapeln sich (mit eigener Fehlermeldung abgelehnt). Vorher war die Kapazität unbegrenzt, weil Sats im Frachtraum weder Höhe noch Masse-Limit sahen. Füllstand steht als Sektion »Frachtraum« im VAB-Info-Panel.
 - **Crew-Auswahl im VAB:** Karriere + bemannter Stack → Sektion »Crew-Auswahl (n/cap)« im Info-Panel (`VAB.toggleCrew`, `Game.crewPick`, migrateGame legt Array an; gestrandete ausgegraut). `Flight.start` besetzt ERST die gewählten Namen, Restplätze wie gehabt automatisch (Rollen-Rotation). crewPick wird beim Rendern um nicht-bereite Namen bereinigt.
 
@@ -2214,6 +2261,12 @@ gemessen bei 1440 px 929 → **1130 px Halle**, bei 1280 px 818 → **1004 px**.
 - Gesperrte Teile bleiben SICHTBAR, grau (`filter:grayscale(1)`) und nennen den fehlenden
   Tech-Knoten im Klartext (»🔒 Erst erforschen: Flüssigtriebwerke I«) – man soll sehen, was
   es noch gibt, und wo es herkommt.
+- ⚠️⚠️ **Der Infotext geht per `innerHTML` in die Karte, nicht per `textContent`.** Die Texte
+  in `PARTS[...].info` enthalten seit jeher Auszeichnung – `<b>` für Tasten und Warnungen,
+  `<br>` für Absätze –, und mit `textContent` standen die Tags roh in der Karte (»Mit
+  <b>[⇧L]</b> an- und ausschalten«, Screenshot Simon). Betroffen waren »Leibniz II«, der
+  Scheinwerferring und die drei neuen Teile. Unbedenklich: `info` ist Text aus dieser Datei,
+  keine Nutzereingabe.
 - ⚠️ **`renderParts()` baut nur neu, wenn sich wirklich etwas ändert** (`_partsKey` aus
   Kategorie + Sandbox/Karriere + Zahl der erforschten Knoten). `VAB.refresh()` läuft bei
   JEDEM Anbauen und Verschieben – ohne den Schlüssel würden dabei jedes Mal zehn

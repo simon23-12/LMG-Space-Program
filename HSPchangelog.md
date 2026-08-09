@@ -693,3 +693,147 @@ State-Feld: `roverBodies:[...new Set(Game.roverSamples.map(x=>x.split("-")[0]))]
 | Rover-Ursprung über der Kugel | 0,000 (sitzt auf den Rädern) |
 | `frame()` mit Rover, in der Karte, nach Umschalten | fehlerfrei |
 | Konsole (Halle, Flug, Missionen, Hangar) | fehlerfrei |
+
+---
+
+## 2026-08-09 (2) – Infotext-Formatierung · Rettungsmissionen · Docking-Port am Starship
+
+Nachtrag zum selben Tag. Alles in `index.html`.
+
+### 1. Bauteil-Infotexte: HTML wurde roh angezeigt (Bugfix)
+
+**Symptom:** In den Bauteilkarten standen die Tags im Klartext – »sitzt bündig im Stapel und
+passt in eine `<b>`Servicebucht M`</b>`.`<br>`« (Screenshots Simon).
+
+**Ursache:** `VAB.renderParts` setzte den Text mit `d.textContent = p.info`. Die Infotexte
+enthalten aber seit jeher Auszeichnung (`<b>` für Tasten und Warnungen, `<br>` für Absätze).
+
+**Fix:** `d.innerHTML = p.info || ""`. Unbedenklich – `info` ist Text aus der Quelldatei,
+keine Nutzereingabe.
+
+**Betroffen waren nicht nur die neuen Teile:** auch »Leibniz II« (`<b>Mk2 (Dreifach)</b>`)
+und der Scheinwerferring (`<b>[⇧L]</b>`) zeigten das schon vorher.
+Verifiziert: In den Rubriken Kommando und Nutzlast **0 Karten mit rohen Tags**, dafür
+3 bzw. 3 Karten mit echten `<b>`-Elementen.
+
+### 2. Rettungsmissionen: Wracks als ZIEL + fünf Verschollene
+
+**Bug-Report:** »Bei ›Rettungsmission!‹ keine Ahnung, wo die Crew im Orbit ist. Sollte per
+Ziel anwählbar sein wie die ISS.«
+
+**Fix a) Wracks in `targetList()`** (`kind:"wreck"`), analog zu Station und Tankern:
+
+```js
+const hereKey = bodyKey(this.landed ? LEIBNIZ : this.body());
+for(const d of (Game.assets||[])){
+  if(d.kind!=="wreck" || !d.crew || !d.crew.length || d.body!==hereKey) continue;
+  const b = BODY_BY_NAME()[d.body] || LEIBNIZ;
+  const r = b.R + d.alt, w = Math.sqrt(b.mu/Math.pow(r,3));
+  list.push({kind:"wreck", name:d.name||"Wrack", alt:d.alt, ap:d.alt, pe:d.alt,
+    crew:d.crew, lost:d.lost, phase0:d.phase, w,
+    pos:t=>this.assetPos(d,t), vel:t=>this.assetVel(d,t)});
+}
+```
+
+Damit greifen rosa Anflug-Assistent, ◆-Marker und HUD-Zielzeile wie bei der Station.
+`targetInfo` nennt zusätzlich die Person an Bord und die Bedingung (< 40 m, < 4 m/s).
+Nur Wracks um den Körper, in dessen Sphäre man gerade steckt.
+
+**Fix b) `checkRescue` akzeptiert jedes BEMANNTE Schiff** (`isCrewedStack`) statt nur
+`type==="pod"` – vorher war ausgerechnet das Starship mit 6 Plätzen kein Rettungsfahrzeug.
+
+**Neu: die Nebenmissionen »Rettungsmissionen«** (Wunsch Simon). Konstante `LOST_CREW`,
+fünf Einträge, freigeschaltet mit `rescue1`:
+
+| id | Name | Rolle | XP | Bahn | Prämie |
+|---|---|---|---|---|---|
+| lost1 | Wanda Kirchhoff | pilot | 25 | 140 km | 1200 |
+| lost2 | Baran Yildiz | ing | 25 | 320 km | 1500 |
+| lost3 | Marlene Voss | sci | 32 | 700 km | 1900 |
+| lost4 | Tomás Ferreira | pilot | 32 | 1400 km | 2400 |
+| lost5 | Ingrid Halvorsen | sci | 40 | 2400 km | 3200 |
+
+- Kreisbahnen und äquatorial – `assetPos` kennt nichts anderes. Die Staffelung
+  140 → 2400 km IST die Schwierigkeitskurve (der letzte liegt über der Synchronbahn).
+- `xp` ist der Grund, warum man sie holt: 25 XP = Veteran*in, 40 = LEGENDE (`XP_LEVELS`).
+  So jemanden bekommt man über die Ausbildung sonst nur für 310 Wissenschaft.
+- `spawnLostCrew()` legt die Wracks an, **idempotent** über `a.lost`; gerufen in
+  `checkMissions` beim Abschluss von `rescue1` (samt `spawnAssets()` und einer erklärenden
+  Meldung) und in `migrateGame` für Bestands-Saves, die `rescue1` schon haben.
+- ⚠️⚠️ **BEWUSST KEINE `MISSIONS`-Einträge.** Fünf davon würden die 1–3 Vertragsplätze der
+  Hauptlinie belegen, und eine Rettung ist Gelegenheitsarbeit: Man fliegt hoch und nimmt mit,
+  wen man erreicht. Sie stehen als eigener Abschnitt in der Missionszentrale (wie
+  Nebenverdienste und Flaggen) und lösen beim Landen selbst aus.
+- ⚠️⚠️ **Geld + sehr erfahrener Mensch im Kader, aber KEINE Wissenschaft.** `onLanded`
+  unterscheidet zwei Fälle: eigene gestrandete Crew wie bisher (+3 XP, +25 Wissenschaft je
+  Person), Verschollene: `Game.funds += cash`, neuer `Game.roster`-Eintrag mit 25–40 XP,
+  0 Wissenschaft. Begründung im Code: Eine Rettung ist kein Experiment – man lernt nichts
+  Neues über das Sonnensystem, man holt jemanden nach Hause.
+- Neue Save-Felder: `Game.lostRescued` (in `newGame` und `migrateGame`).
+
+**Verifiziert:** vor `rescue1` 0 Wracks · danach 5 (140/320/700/1400/2400 km) · doppeltes
+`spawnLostCrew()` + `migrateGame()` erzeugt keine Doppelgänger · `[Z]`-Liste zeigt Station +
+5 Wracks · alle fünf nacheinander gerettet → **Kader 6 → 11** (4× Veteran*in, 1× LEGENDE),
+**+10 200 Münzen, 0 Wissenschaft**, keine Wiederbelebung beim erneuten Spawn.
+
+### 3. Docking-Port in der Starship-Nase (Wunsch)
+
+**Wunsch:** »Docking-Port bei Starship (Nase klappt ab) für Große Pause einbauen, damit ich
+auch mit Starship die Station ausbauen kann.«
+
+**a) Mesh:** Die Nase besteht jetzt aus ZWEI Halbschalen an Scharnieren (`nosePivot`,
+`LatheGeometry` mit halbem `phiLength`) plus Koppelring darunter. Geschlossen ergeben sie
+exakt dieselbe Ogive wie vorher. Animiert in `frame()` gegen `docked || autoDock`:
+
+```js
+const want = (this.docked || this.autoDock) ? NOSE_OPEN : 0;   // NOSE_OPEN = 1.25 rad
+this.noseAnim += (want - this.noseAnim)*0.09;
+this.rocketGroup.traverse(o=>{
+  if(o.name==="nosePivot") o.rotation.z = -o.userData.side * this.noseAnim;
+});
+```
+
+Reset `noseAnim = 0` in `start()`. Vorbild ist die Bugklappe der Crew Dragon.
+Gemessen: geschlossen decken beide Schalen zusammen x ±7 (volle Ogive), offen stehen sie bei
+x ±2,3…21,5 und lassen den Ring (r 2,94) im Höhenband komplett frei (engster Abstand zur
+Achse dort 6,7).
+
+**b) Logik:** `dockPort:true` an beiden Starships; neue Funktion `hasDockPort(stack)` als EINE
+Quelle für den Guard in `toggleDock` und für `dockPortTop()`.
+
+⚠️⚠️ **`starshipNoseFree(stack)`: Der Nasen-Port zählt nur, wenn über dem Starship nichts mehr
+steht.** Was darüber sitzt, ragte beim Andocken durch den Koppelring in die Station – anders
+als bei einer »Klette«, die immer das oberste Teil ist. Wer dort trotzdem stapeln will, setzt
+eine »Klette« obendrauf.
+
+**c) Frachtraum nimmt jetzt auch die Bucht-Teile auf.** `cargoInStarship` deckt neben
+Satelliten und Rover alles ab, was in eine Servicebucht passt (`BAY_FITS`: Batterie, Solar,
+Sondenkern, Antenne, Labor, Rechner) – also genau die Kleinteile, aus denen die
+STATIONSMODULE gebaut werden. Oben auf die Nase gestapelt steckten sie sonst beim Andocken in
+der Station. `VAB.bayError` wiegt entsprechend ALLES, was im Rumpf reist, gegen die 2500 kg;
+die Frachtraum-Anzeige im VAB listet den Inhalt namentlich auf.
+
+**d) Bugfix nebenbei: `step()` prüft auch ANGEDOCKT die Missionen.** Der `docked`-Zweig kehrt
+vorzeitig zurück, der `checkMissions()`-Aufruf am Ende wurde also nie erreicht, solange das
+Schiff an der Station hängt – ein mit [I] eingebautes Modul löste seine Mission erst NACH dem
+Abdocken aus. Dieselbe Falle wie im `landed`-Zweig; `stepEVA` läuft dort jetzt ebenfalls.
+
+**Verifiziert:** `[starship]` Port ja, `dockPortTop` 52 · `[lab, starship]` Höhe 52 (Labor im
+Rumpf), Port ja · `[dock, lab, starship]` Höhe 55, Port ja · `[lab, starshipTank]` Höhe 59,
+Port **nein** (Tanker hat `bay:0`, das Labor stapelt) · Anflug mit Starship aus 80 m:
+angedockt nach 62 s, Nase auf ±1,22 von 1,25 · `[I]` baut das Labormodul ein, `modLab` löst
+noch angedockt aus · Starship rettet Verschollene.
+
+### Regressionsstand 2026-08-09 (2)
+
+| Test | Ergebnis |
+|---|---|
+| Teile / `CATS`-Summe | 63 / 63, alle Meshes bauen |
+| PartIcons alle Rubriken | keine leeren Icons |
+| 15 Tutorial-Stacks | `capError` null, Meshes bauen |
+| 60 Missionen | kein `check` wirft |
+| Bauteilkarten Kommando + Nutzlast | 0 rohe Tags, echte `<b>`-Elemente |
+| Fünf Rettungen | Kader 6 → 11, +10 200 Münzen, 0 Wissenschaft |
+| Doppeltes `spawnLostCrew` / `migrateGame` | keine Doppelgänger |
+| Starship-Docking + Modul-Einbau | angedockt nach 62 s, `modLab` löst angedockt aus |
+| Konsole (frischer Tab, alle Screens) | fehlerfrei |
