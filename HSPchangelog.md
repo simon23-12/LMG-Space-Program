@@ -450,3 +450,246 @@ zur RAMPE, die zwischen zwei Flügen gewechselt haben kann).
 | Startfenster-Peilung eq | Ziel bei 330,2° (unverändert) |
 | Bodenszene eq/polar/lmg | `coast`, Start 29/103/66 ms, 260/0/260 Bäume |
 | Konsole (Halle, Flug, alle drei Rampen) | fehlerfrei |
+
+---
+
+## 2026-08-09 – Halteklammern & RCS · GPS-Satellit · Molnija-Ring · Antenne · ROVER
+
+Sechs Punkte aus einer Wunsch-/Bug-Liste von Simon. Alles in `index.html`.
+
+### 1. Rakete ist auf der Rampe nicht mehr steuerbar (Wunsch)
+
+**Wunsch:** »Rakete ist vor Start schon bewegbar auf der Rampe, das ergibt keinen
+Sinn. Soll erst nach Start bewegbar sein.«
+
+**Fix:** In `Flight.step()` im Steuer-Block (`if(warp<=2 && !powerDead && …)`):
+
+```js
+const clamped = this.landed && !this.flew;   // steht in den Halteklammern
+if(clamped){ /* nur eine Hinweis-Meldung, keine Drehung */ }
+else { /* WASD/QE + SAS wie bisher */ }
+// Pfeil hoch/runter (Schub vorwählen) bleibt IMMER erreichbar – das ist der Countdown
+```
+
+`landed && !flew` ist GENAU »steht auf der Rampe, noch nicht gezündet«: `start()`
+setzt `flew=false`, `stage()` beim Zünden sofort `flew=true` + `landed=false`. Ein
+Schiff, das später irgendwo LANDET, behält `flew=true` und bleibt drehbar (vor dem
+Rückstart richtet man sich aus). Bei Tastendruck einmalige Meldung (`_clampMsg`).
+
+**Gemessen:** Rampe ohne Zündung, 2 s [D] → **0,00°**; nach [Leertaste] → **13,75°**.
+Alle Tutorials zünden zuerst und neigen danach – unberührt.
+
+### 2. RCS wirkt nur noch im Vakuum – auch in der PHYSIK (Bug-Report)
+
+**Symptom:** »Die Raketen kommen mir teilweise sehr agil vor unter 70 km. RCS sollte
+erst im Vakuum funktionieren.«
+
+**Ursache:** Optik und Ton der Düsenstöße hingen seit Juli an einer Höhenschwelle,
+`agility` aber nicht: `0.12 + 0.78*nRcs` galt in JEDER Höhe. Eine Rakete mit einem
+Düsenring drehte im dichtesten Fahrtwind mit **0,90 rad/s (51°/s)**.
+
+**Fix:** EINE Größe für Physik, Bild und Klang:
+
+```js
+const rcsVac = leibnizAlt(this.pos, this.t) >= LEIBNIZ.atmoH;
+const agility = Math.min(1.8, 0.12 + 0.78*(rcsVac ? nRcs : 0)) * (1 + 0.08*crewLvl("pilot"));
+…
+this._rcsWasRot = nRcs > 0 && rcsVac && !!this._rcsAxis && …;   // vorher eigener leibnizAlt-Aufruf
+```
+
+**Gemessen** (2 s Tastendruck, Drehwinkel): ohne RCS 30 km **13,75°** / 200 km 13,75°
+(unverändert) · mit RCS 30 km 13,75° · 69 km 13,75° · **71 km 103,13°** · 200 km 103,13°.
+
+⚠️ Wichtig fürs Balancing: Ohne RCS ändert sich NICHTS – kein Tutorial-Stack hat einen
+Ring in der Startstufe, alle flogen den Aufstieg schon immer mit 0,12 rad/s. Gegenprobe
+mit dem Tutorial-Stack »In den Orbit« (der HAT einen Ring), Gravity Turn über simulierte
+Tastendrücke: **Orbit nach 191 s, Pe 75 km**, maximaler Nachlauf-Fehler des
+Pitch-Reglers **2,1°**. 0,12 rad/s reicht also klar.
+
+### 3. Eigener GPS-Satellit »Peilsender« (`satNav`) (Wunsch)
+
+**Wunsch:** »GPS-Konstellation sollte nicht der Lorenz-Sat sein, sondern ein etwas
+schwerer, eigener GPS-Satellit – diese Technik ist so fundamental, dass sie einen
+eigenen Satelliten verdient hat.«
+
+- Neues Teil `satNav`: `type:"sat"`, **340 kg** (Lorenz 190), Ø 9 × 8, Tech `fine`,
+  **520 Münzen**. Eigener Mesh-Zweig in `buildPartMesh` (weißer Thermokasten mit
+  Goldfolie = Atomuhr, **Strahler-Feld nach UNTEN** aus 3×3 Helixtöpfen, Kreuzdipol
+  oben, zwei Flügel). Eingeordnet in `CATS` (`pay`) hinter `satK`.
+- `deploySpecialSat`: eigener Zweig, Bedingung **`isGeoOrbit(o.pe,o.ap)`** (dieselbe
+  Quelle wie Mission `geo1`), sonst Klartext-Fehler.
+- Asset bekommt `navsat: satId==="satNav"`.
+- **`geoSatCount()` zählt nur noch `a.navsat`** – das ist der eigentliche Hebel:
+  gps1/gps3 lassen sich damit nicht mehr mit »Lorenz« erfüllen.
+- `migrateGame`: Bestands-Saves bekommen `navsat = (body==="LEIBNIZ" && alt im
+  GEO-Band)` – wer die Arbeit schon gemacht hat, behält seine Konstellation.
+- Missionstexte gps1/gps3 nennen »Peilsender« und erklären, warum es DREI sein müssen.
+
+**Verifiziert:** Lorenz@GEO → geoSats 0 · Peilsender@LEO → abgelehnt, geoSats 0 ·
+Peilsender@GEO → geoSats 1, gps1 erfüllt (+50 Wissenschaft, +1300 Münzen) · 3 Stück →
+gps3 erfüllt · Migration: alter GEO-Sat `navsat:true`, alter LEO-Sat `false`.
+
+### 4. »Steilpass«: der Zielring war ein KREIS (Bugfix)
+
+**Symptom:** »Mission Steilpass zeigt falschen Zielorbit (nicht hochelliptisch),
+Apoapsis ist auf Ellipsenhöhe, aber Periapsis auf der gleichen Höhe. Ich habe die
+Mission gelöst, indem ich die Periapsis deutlich tiefer legte – aber das ist
+verwirrend.«
+
+**Ursache:** `buildGoalRings` konnte nur Kreise: `const r = b.R + g.alt`. Für die
+Molnija-Mission (Pe 70–250 km, Ap > 1500 km) wurde ein Kreis auf 1500 km gemalt –
+eine Bahn, die den eigenen Check NICHT erfüllt.
+
+**Fix:** `orbitGoal` darf `peAlt`/`apAlt` tragen; dann Ellipse mit dem Körper im
+**Brennpunkt** (Keplers 1. Gesetz wird sichtbar!), parametrisiert über die exzentrische
+Anomalie:
+
+```js
+const rp = b.R + (g.peAlt !== undefined ? g.peAlt : g.alt);
+const ra = b.R + (g.apAlt !== undefined ? g.apAlt : g.alt);
+const aSemi=(ra+rp)/2, cOff=(ra-rp)/2, bSemi=Math.sqrt(Math.max(0,aSemi*aSemi-cOff*cOff));
+for(let i=0;i<128;i++){
+  const E=i/128*2*Math.PI, px=aSemi*Math.cos(E)-cOff, py=bSemi*Math.sin(E);
+  pts.push(V3(px, py*st, -py*ct));           // st/ct = Inklinations-Kippung wie bisher
+}
+```
+
+`satEllip.orbitGoal` bekommt `peAlt:150000, apAlt:1.6e6`. Missionstext ergänzt
+(»beides muss stimmen«).
+
+**Gemessen:** Ring jetzt Pe 150 / Ap 1600 km, `orbitGoalMet` auf genau dieser Bahn
+**true**; die alte gemalte Kreisbahn 1500/1500 liefert **false**. Kreis-Ziele
+unverändert (GEO-Ring 1998/1998 km).
+
+### 5. Antenne »Quassel«: Ring statt Mast (Wunsch)
+
+**Wunsch:** »Sie ergibt strukturell zwischen zwei Modulen keinen Sinn, sieht
+merkwürdig aus. Bau sie mehr wie den RCS-Thruster-Ring mit Mini-Funkantennen an der
+Seite und versteckbar in einer Servicebucht M. In die Info mitschreiben, dass sie
+wichtig ist, um nach Fluchtflug von Leibniz im Sonnenorbit noch Empfang zu haben.«
+
+- Maße **Ø 4 × 5 → Ø 11 × 2,5** (wie RCS-Ring und Scheinwerferring). Ein Ø-4-Mast
+  zwischen zwei Ø-10-Teilen sah aus, als sei die Rakete dort durchgebrochen.
+- Neuer Mesh-Zweig: weiße Manschette + Goldband, vier per `lookAt` schräg nach AUSSEN
+  gerichtete Richtantennen (Ausleger + Schüssel + Erregertöpfchen), zwei Stabantennen.
+  Die Schüsseln MÜSSEN nach außen zeigen – nach oben sieht es sofort falsch aus.
+- Infotext nennt jetzt ausdrücklich: Pflicht für jede SONDE außerhalb von Leibniz'
+  Sphäre, sonst Funkstille (keine Drehung, kein Schub); dazu Relais und Servicebucht M.
+
+**Gemessen (CFD `aero(...).Cd`):** ohne Antenne 0,338 · mit Antenne 0,413 · mit
+RCS-Ring 0,413 (also identisch zum Ring statt eines künstlichen Durchmesser-Sprungs) ·
+Antenne in Servicebucht M **0,341 statt 0,833**. `BAY_FITS` kannte `antenna` schon.
+
+### 6. NEU: Rover »Krabbe« (Vorbild Curiosity)
+
+Größter Punkt. Ein Rover ist das Gegenstück zum Lander: Der Lander beantwortet
+»komme ich heil an?«, der Rover »was ist da eigentlich?«.
+
+**Konstanten** (neben `FOOT_MAX`/`FOOT_STEP`):
+
+```js
+const ROVER_SPEED = 2.2;   // Einheiten/s vorwärts, rückwärts halb
+const ROVER_TURN  = 1.1;   // rad/s
+const ROVER_CLEAR = 0;     // Ursprung des Meshes liegt auf der RADAUFSTANDSFLÄCHE
+const ROVER_DRIVE_W = 1.2, ROVER_IDLE_W = 0.15, ROVER_LAMP_W = 0.30, ROVER_SOLAR = 1.0;
+const ROVER_SAMPLE_DIST = 250, ROVER_SAMPLES = 3;
+```
+
+**Bauteil** `rover`: `type:"rover"`, 900 kg (Curiosity: 899 kg), Ø 9 × 10, Tech
+`explore`, `charge:400`, 1500 Münzen. Reist **HOCHKANT** – `buildPartMesh("rover")`
+dreht `buildRoverMesh(true)` um `rotation.x = π/2` (Fahrtrichtung +Z wird +Y), dazu
+Adapterring und zwei Spanngurte. Mast und Bohrarm klappen für den Transport an
+(`stowed`), sonst ragt der 6 Einheiten hohe Mast über den Ø-9-Umriss hinaus.
+
+**`buildRoverMesh(stowed)`**: Ursprung = Fahrzeugmitte auf Radaufstandshöhe,
+Fahrtrichtung +Z (gleiche Konvention wie `buildAstronaut`). Flache Wanne, Solardeck,
+Goldfolie, **6 Räder als GRUPPEN** (`name:"wheel"`, Reifen + 4 Profilstege als
+Kinder – als Geschwister verlören sie beim Drehen ihren Versatz und die Drehung wäre
+unsichtbar), Rocker-Schwingen, Mastkopf mit 2 Kameraaugen, Antenne,
+Instrumentenkasten, Bohrarm, 2 Scheinwerfer (`name:"roverLens"`).
+
+**Verstauen im Starship:** `satInStarship` → **`cargoInStarship`** umbenannt und auf
+`CARGO_TYPES = ["sat","rover"]` erweitert (5 Aufrufstellen). `VAB.bayError` bekommt
+eine eigene Rover-Regel: Der Rover belegt den Frachtraum ALLEIN (»das dann voll ist«) –
+Rover + Satellit wird abgelehnt, Tanker-Starship ohnehin.
+
+**Flug-Logik** (neu in `Flight`, Muster wie `this.eva`):
+
+| Methode | Zweck |
+|---|---|
+| `roverTargetOk()` | "" oder Grund: nur gelandet, **nicht auf Leibniz**, nicht auf Gasriesen |
+| `deployRover()` | [N] am Boden: Teil aus Stack+Segment, `rebuildRocket`, Mesh + SpotLights, seitlich absetzen |
+| `toggleRoverControl()` | **[Umschalt+V]** Schiff ↔ Rover |
+| `toggleRoverLamps()` | [Umschalt+L] am Steuer (`toggleLamps` leitet weiter, wie bei EVA) |
+| `roverSample()` | [B] am Steuer (`runExperiment` leitet weiter) |
+| `stepRover(dt,warp)` | Fahren (W/S) + Lenken (A/D), Strombilanz, Oberflächenklemmung |
+| `addRoverTrack(b)` | Reifenspur im selben `footMesh`-Ringpuffer wie die Fußspuren |
+| `startFromRover(a)` | geparkten Rover aus dem Hangar übernehmen |
+
+`stepRover` MUSS an ZWEI Stellen laufen – normal UND im `landed`-Zweig von `step()`,
+der vorzeitig `return`t (dieselbe Falle wie bei `stepEVA`: dort waren es 312 km
+Abstand nach 2 s). Steuer-Block und `_rcsWasRot` bekommen `!this.roverActive`;
+`canWarp` deckelt am Steuer auf 2× (der PARKENDE Rover bremst nicht – wer auf
+Sonnenlicht wartet, darf vorspulen).
+
+`deployRover` lässt das Schiff **nachsacken**: Es wird um die Rover-Höhe kürzer,
+`landedRel` muss auf `b.R + height()/2 + clear` neu gesetzt werden – sonst schwebt es
+(gemessen 5 Einheiten). Verifiziert: Schiffsmitte 6,50 → 1,50.
+
+**Strom:** Das Solardeck liefert BEWUSST weniger, als Fahren zieht (1,0 gegen 1,35).
+Erster Wurf mit 1,6 → der Balken stand nach einer halben Stunde Fahrt immer noch auf
+400, die Batterie war bedeutungslos. Jetzt: Tag ca. 19 min Fahrt, Nachtseite ca. 5 min,
+im Stehen +0,85/s. Geladen wird über dieselbe `sunlit()`-Prüfung wie beim Schiff.
+
+**Bodenproben [B]:** `Game.roverSamples` (`"MINZI-1"`, …), max. `ROVER_SAMPLES` = 3 je
+Welt, jede weitere braucht `ROVER_SAMPLE_DIST` = 250 Einheiten (ca. 90 m) Fahrstrecke
+seit der letzten. Ohne diese Bedingung stünde der Rover neben dem Lander und man
+drückte dreimal [B]. Wissenschaft `(R>400 km ? 55 : 40) · (1 − 0,25·have)`, dazu
+Wissenschaftler-Bonus und Stationslabor ×1,5. 20 Energie je Bohrung.
+
+**Persistenz:** `settleCrewAndAssets` parkt einen zurückgelassenen Rover als
+`{kind:"rover", body, dir:[x,y,z], charge, name, stack:["rover"]}` (Cap 6) –
+**körperfest wie Flaggen und Anomalien**, absolute Koordinaten blieben im Sonnensystem
+stehen. `assetPos`/`assetVel` bekommen einen Rover-Zweig
+(`bodyPos + dir*(R+ROVER_CLEAR)`), `spawnAssets` ein Rover-Mesh, `frame()` richtet es
+auf der Oberfläche aus, AdminCam `rebuildAssets` und die Positionierung ebenso,
+`pumpToAsset` überspringt Rover. `assetFlyReason` gibt für Rover "" zurück (er fliegt
+nicht, er fährt), `ASSET_ICON.rover = "🛻"`, Knopf »Weiterfahren«.
+
+`startFromRover` braucht ein Fahrzeug, weil `Flight` ohne `this.v` nicht läuft:
+Träger ist die **Landeplattform** (`["probeS","rover"]`), die sofort abgesetzt wird und
+danebenstehen bleibt – wie Pathfinder/Sojourner. `roverSolo` sorgt für den ehrlichen
+Hinweis beim Zurückschalten (»kein Triebwerk«).
+
+**Missionen** (persistent über `Game.roverSamples`, NICHT als Flug-Zuwachs – Begründung
+wie bei `flagMonti`: ein zweiter Anlauf kostet eine interplanetare Reise):
+
+- `roverMinzi` »Rover »Krabbe« auf Minzi«, 120 Wissenschaft, req `minziLand`
+- `roverFar` »Rover am Rand des Systems« (NEWTON), 200 Wissenschaft, req
+  `roverMinzi` + `newtonSoi`
+
+State-Feld: `roverBodies:[...new Set(Game.roverSamples.map(x=>x.split("-")[0]))]`.
+
+**HUD:** zwei Zeilen in `hudLeft` (Batterie + »Nächste Bodenprobe in … m«).
+**Missionszentrale:** neue Sektion »Bodenproben«. **KEYMAP:** [N], [B], [Umschalt+L],
+[Umschalt+V] ergänzt. `newGame()` und `migrateGame()` legen `roverSamples` an.
+
+### Regressionsstand 2026-08-09
+
+| Test | Ergebnis |
+|---|---|
+| Teile gesamt / `CATS`-Summe | **63 / 63**, keine Dubletten, alle mit Kosten + gültigem Tech-Knoten |
+| `buildPartMesh` für alle 63 | fehlerfrei |
+| PartIcons alle 63 gerendert | 403–2177 nicht-transparente Pixel (Referenz vorher 432–2500) |
+| 15 Tutorial-Stacks | alle bauen, `capError` überall null |
+| 60 Missionen | alle `req` auflösbar, kein `check` wirft |
+| Halteklammern Rampe / nach Zündung | 0,00° / 13,75° |
+| RCS 30/69/71/200 km (mit Ring) | 13,75 / 13,75 / 103,13 / 103,13° |
+| Gravity Turn Tutorial-Rakete (mit RCS) | Orbit nach 191 s, Pe 75 km, Reglerfehler 2,1° |
+| Steilpass-Ring | Ellipse 150 × 1600 km, erfüllt den eigenen Check |
+| GPS-Kette (1 → 3 Peilsender) | gps1 + gps3 erfüllt, Migration korrekt |
+| Antenne Cd (frei / in Bucht M) | 0,413 / 0,341 |
+| Rover: absetzen, fahren, Probe, parken, Hangar-Wiederaufnahme | vollständig, Batterie 400 → 39 über Nacht |
+| Rover-Ursprung über der Kugel | 0,000 (sitzt auf den Rädern) |
+| `frame()` mit Rover, in der Karte, nach Umschalten | fehlerfrei |
+| Konsole (Halle, Flug, Missionen, Hangar) | fehlerfrei |

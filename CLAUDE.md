@@ -1521,7 +1521,7 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
 - **Funknetz:** `commCheck(stack,pos,t)` – bemannt immer ok; Sonde: Leibniz-SOI ok, sonst Antenne nötig + `commRelays()` (1 = inneres System <2.6e10 m Sonnenabstand, 3 = Newton). Ohne Signal: `commDead` blockt Rotation/Schub/Z/X. Relais = Sat mit Antenne+Solar via [N] (`Game.relays`).
 - **Anomalien:** `ANOMALIES` (8 Stück, `dir` = Einheitsvektor körperfest). Leuchtfeuer-Meshes (`anomalyMeshes`) pro Frame auf Oberfläche. Entdeckung in `onLanded(b)`: Winkel < 0,25 rad. `Game.anomaliesFound`.
 - **LMG-Flaggen (»erobern«):** `Game.flags` = `[{body:<SCHLÜSSEL>, dir:[x,y,z]}]`. ⚠️ Gespeichert wird der Schlüssel aus `BODY_BY_NAME()` ("MONTI"), NICHT `b.name` – sonst findet `start()` den Körper beim Laden nicht wieder; dafür gibt es `bodyKey(b)`. `Flight.start()` baut alle Meshes neu (`flagObjs`, positioniert pro Frame wie die Anomalien), Sandbox/Tutorial bekommen eine leere Liste. Mission `flagMonti` (req montiLand), Sektion »🚩 LMG-Flaggen« in der Missionszentrale.
-- **Orbit-Inventar:** `Game.assets` ({kind:"ship"|"sat"|"tanker"|"wreck", body, alt, phase, name, crew?, **stack, fuel[], srb[], charge**}) – on rails via `assetPos/assetVel`, gespawnt in `spawnAssets()` (jedes Objekt bekommt dort auch einen **Kartenmarker** via `Flight.mkMarker`, sichtbar nur in der Karte – vorher war ein geparkter Tanker dort ein unsichtbarer Punkt im Nichts). Sats persistieren bei [N] (Cap 12), **Schiffe** (Cap 8) / Tanker / Wracks bei endFlight im All. Rettung `checkRescue()`: Kapsel < 40 m & < 4 m/s → Crew umsteigen; Landung auf Leibniz → `rescueLanded` + Status bereit (in `onLanded`).
+- **Orbit-Inventar:** `Game.assets` ({kind:"ship"|"sat"|"tanker"|"wreck"|**"rover"**, body, alt, phase, name, crew?, **stack, fuel[], srb[], charge**}) – on rails via `assetPos/assetVel`; ⚠️ **`kind:"rover"` liegt auf KEINER Bahn**, sondern körperfest über `dir:[x,y,z]` auf der Oberfläche (eigener Zweig in `assetPos`/`assetVel`, s. »Rover«) – gespawnt in `spawnAssets()` (jedes Objekt bekommt dort auch einen **Kartenmarker** via `Flight.mkMarker`, sichtbar nur in der Karte – vorher war ein geparkter Tanker dort ein unsichtbarer Punkt im Nichts). Sats persistieren bei [N] (Cap 12), **Schiffe** (Cap 8) / Tanker / Wracks bei endFlight im All. Rettung `checkRescue()`: Kapsel < 40 m & < 4 m/s → Crew umsteigen; Landung auf Leibniz → `rescueLanded` + Status bereit (in `onLanded`).
 
 ### Orbitale Tankstellen (`checkTanker` / `pumpFromAsset` / `pumpToAsset`)
 Ein geparkter Tanker heißt **»Tanker ⛽ #1«, »#2« …** (`nextTankerName()` vergibt die
@@ -1630,7 +1630,18 @@ Statt einfarbiger Kugel eine Photosphäre, alles analytisch (kein Texel Speicher
 ## Kleinkörper, Zielorbits & Synchronbahn (GEO)
 - **Asteroiden/Meteoroid:** `ASTEROIDS` (astGauss »Gauß« 1.72e10 · astEmmy »Emmy« 2.9e10 · metHalley »Halley« 9.2e9, alle geneigt 7–14°; Namen = Wissenschaftler wie bei den Planeten) + `asteroidPos(a,t)`. ⚠️ BEWUSST keine echten Körper: keine Gravitation/SOI, NICHT in MOONS/GRAV_BODIES – nur On-Rails-Punkte. Flug-Szene: `Flight.astObjs` (Fels-Mesh mit Vertex-Noise, Kartenmarker, Sonnen-Bahnlinie; in init()). **Scan** `checkAsteroids()` läuft pro `step`-**Substep** (sonst verpasst hoher Warp den Vorbeiflug!): < `AST_SCAN_DIST` (1000 km) → Karriere `Game.asteroidsScanned` (+Sci, migrateGame legt Array an), Sandbox `Flight._astDone`. HUD rechts zeigt den nächsten ungescannten (< 5e8 m). Universum-2D: gestrichelte Bahnen + Dots (`uniR()` = stückweise lineare Radius-Interpolation zwischen den Anker-Planeten) + Info-Karten in `renderUniverse`. Missionen ast1/comet1/astAll (`s.asteroids`, jetzt 4 Körper). Dazu der **Komet »Whipple«** mit `ecc` – s. eigener Abschnitt bei den Himmelskörpern.
 - **Synchronbahn:** `LEIBNIZ.dayT = 14000` (= Wolkendrehung) → `GEO_R`/`GEO_ALT` (≈1998 km), Missions-Band `GEO_MIN/GEO_MAX` (1850–2150 km), `isGeoOrbit(pe,ap)`. Missionen geo1/gps1/gps3 – gps* zählen über `Game.assets` (`s.geoSats`, persistiert über Flüge; Konstellation geht also in mehreren Starts ODER mit 3 Sonden auf einer Rakete).
-- **Zielorbit-Ringe (Karte):** Missionen können `orbitGoal:{body,alt,peMin?,peMax?,apMin?,apMax?,incMin?,incMax?,label}` tragen, Tutorials `scenario.goalOrbit`. `Flight.buildGoalRings()` (in start(); Quelle: Tut.active bzw. aktive Karriere-Missionen) baut LineLoops (bei incMin gekippt), `updateGoalRings(o)` pro Frame: **blau → GRÜN** via `orbitGoalMet()` + einmalige showMsg beim Erreichen. Nur in Kartenansicht sichtbar. orbitGoal tragen: dock1, satStrahlung, satSpion, polar1, satLeo, satIncl, satEllip, geo1, gps1, gps3.
+- **Zielorbit-Ringe (Karte):** Missionen können `orbitGoal:{body,alt,peAlt?,apAlt?,peMin?,peMax?,apMin?,apMax?,incMin?,incMax?,label}` tragen, Tutorials `scenario.goalOrbit`. `Flight.buildGoalRings()` (in start(); Quelle: Tut.active bzw. aktive Karriere-Missionen) baut LineLoops (bei incMin gekippt), `updateGoalRings(o)` pro Frame: **blau → GRÜN** via `orbitGoalMet()` + einmalige showMsg beim Erreichen. Nur in Kartenansicht sichtbar. orbitGoal tragen: dock1, satStrahlung, satSpion, polar1, satLeo, satIncl, satEllip, geo1, gps1, gps3.
+  - ⚠️⚠️ **Ein ELLIPTISCHES Ziel braucht `peAlt`/`apAlt` – sonst malt der Ring eine Bahn, die
+    den eigenen Check nicht erfüllt.** Genau das war der »Steilpass«-Bug (Bug-Report Simon):
+    Die Molnija-Mission verlangt Pe 70–250 km UND Ap > 1500 km, gezeichnet wurde aber ein
+    KREIS auf 1500 km (`r = b.R + g.alt`) – also eine Bahn mit Periapsis auf Apoapsis-Höhe.
+    Wer den Ring traf, bekam die Mission nicht; erst wer die Periapsis »ohne erkennbaren
+    Grund« tief legte, war fertig. Mit `peAlt`/`apAlt` entsteht eine echte Ellipse, und zwar
+    mit dem Körper in einem **BRENNPUNKT** (Mittelpunkt um `c = (ra−rp)/2` versetzt,
+    parametrisiert über die exzentrische Anomalie) – Keplers 1. Gesetz wird damit im Bild
+    sichtbar. Gemessen: Ring jetzt Pe 150 / Ap 1600 km und auf genau dieser Bahn
+    `orbitGoalMet === true`; die alte Kreisbahn 1500/1500 liefert `false`. Kreis-Ziele sind
+    unverändert (GEO-Ring 1998/1998 km).
 - **Satelliten-Orbit-Missionen:** `Flight.satDeploys` (Array `{body,pe,ap,inc,pad}`, gefüllt in deploySat/deploySpecialSat, Reset in start()) → satLeo (70–200 km) / satIncl (45–65°, LMG-Rampe) / satEllip (Molnija) / satSonne (Sonnenorbit) prüfen `s.satDeploys.some(...)`; `s.inc` = aktuelle Inklination. Δv geprüft: GEO-Träger ~5300, GPS×3 ~6050, LMG-Sat-Träger ~4900 bei 10,3 t – alle Missionen machbar (Bedarf: Orbit ~3400 + GEO-Transfer ~1010 + Molnija ~480).
 - **Navball-Knoten-✛:** Bei gesetztem Knoten zeichnet drawNavball ein ROSA ✛ auf `nodeDir`; der Anflug-Assistent pausiert solange (ein ✛ zur Zeit). `predict()` liefert `Flight.nodeRelY` (Knotenhöhe über Äquatorebene) und `Flight.nodePlannedInc` (Inklination der geplanten Bahn) – beides fürs Tutorial, nur bei offener Karte aktuell.
 - **Tutorial id "inclination":** startet im 20°-Orbit (`scenario.orbit.inc` in Grad, von Tut.start unterstützt; Startpunkt = aufsteigender Knoten), Ablauf: Karte → Knoten → an Kreuzungspunkt schieben (|nodeRelY| < 40 km) → Normal ±780 m/s bis nodePlannedInc < 5° → SAS-Knoten-Burn. Getestet: 20° → 0,56°, Ring wird grün.
@@ -1795,10 +1806,40 @@ bündig durchläuft:
   echter Hitzeschild IST der Kapseldurchmesser – bei Apollo sogar die breiteste Stelle.
 - ⚠️ **Stufentrenner sind FLACHER** (2–3,5 statt 4): In echt ist das eine schmale
   Sprengschnur-Manschette, kein Bauklotz.
-- ⚠️ `rcs` und `lamp` sind bewusst Ø 11 – sie sitzen bündig auf M und stehen auf S leicht
-  über (die Manschette war schon immer 11).
+- ⚠️ `rcs`, `lamp` und seit August 2026 auch die **`antenna`** sind bewusst Ø 11 – sie sitzen
+  bündig auf M und stehen auf S leicht über (die Manschette war schon immer 11).
 - Gegenprobe nach jeder Teile-Änderung: Summe der `CATS[].ids` muss `Object.keys(PARTS)` sein
-  (getestet: **60/60**, keine Dubletten, alle mit `PART_COSTS` und gültigem `TECH`-Knoten).
+  (getestet: **63/63**, keine Dubletten, alle mit `PART_COSTS` und gültigem `TECH`-Knoten).
+
+### Antenne »Quassel«: ein RING, kein Mast (August 2026)
+Sie war Ø 4 × 5 – ein dünner Mast MITTEN im Stapel, und zwischen zwei Ø-10-Bauteilen sah das
+aus, als sei die Rakete an der Stelle durchgebrochen (»ergibt strukturell keinen Sinn, sieht
+merkwürdig aus«, Simon). Jetzt **Ø 11 × 2,5**, dasselbe Bauprinzip wie RCS-Ring und
+Scheinwerferring: weiße Manschette mit Goldband, vier per `lookAt` schräg **nach AUSSEN**
+gerichtete Richtantennen (Ausleger + Schüssel + Erregertöpfchen) und zwei Stabantennen.
+- ⚠️ Die Schüsseln müssen nach außen zeigen. Nach oben gerichtet funkt die Antenne in den
+  eigenen Stapel, und das sieht sofort falsch aus.
+- **Aerodynamisch ist sie damit exakt der RCS-Ring** statt eines künstlichen
+  Durchmesser-Sprungs. Gemessen (`CFD.aero(...).Cd`): ohne Antenne 0,338 · mit Antenne
+  **0,413** · mit RCS-Ring 0,413 · **in einer Servicebucht M 0,341 statt 0,833**
+  (`BAY_FITS` kannte `antenna` längst – jetzt lohnt es sich auch sichtbar).
+- Der Infotext sagt jetzt, wofür sie wirklich da ist: Pflicht für jede **Sonde**, die
+  Leibniz' Sphäre verlässt – ohne sie ist draußen Funkstille (`commCheck` blockt Drehung und
+  Schub), und zusätzlich braucht es Relais im Netz.
+
+### Navigationssatellit »Peilsender« (`satNav`) – die GPS-Kette hat ein eigenes Teil
+»Diese Technik ist so fundamental, dass sie einen eigenen Satelliten verdient hat« (Simon).
+`type:"sat"`, **340 kg** (»Lorenz« hat 190), Ø 9 × 8, Tech `fine`, 520 🪙. Mesh: weißer
+Thermokasten mit Goldfolie (die Atomuhr), **Strahler-Feld nach UNTEN** (3×3 Helixtöpfe – er
+ist der einzige Satellit, der sein Signal zum Boden schickt), Kreuzdipol oben, zwei Flügel.
+- ⚠️⚠️ **`geoSatCount()` zählt nur noch `a.navsat`.** Das ist der eigentliche Hebel: gps1 und
+  gps3 lassen sich damit nicht mehr mit einem beliebigen Satelliten im Synchronband erfüllen.
+  `deploySpecialSat` setzt `navsat` am Asset und prüft **`isGeoOrbit(o.pe, o.ap)`** – dieselbe
+  Quelle wie Mission `geo1`; alles andere bekommt einen Klartext-Hinweis, warum ein
+  wanderndes Navi-Signal wertlos ist.
+- ⚠️ `migrateGame` schenkt Bestands-Saves ihre schon geparkten GEO-Satelliten als Navi-Sats
+  (`navsat = body==="LEIBNIZ" && alt im GEO-Band`) – sonst nimmt das Update ihnen rückwirkend
+  eine fertige Konstellation weg. Verifiziert: alter GEO-Sat true, alter LEO-Sat false.
 
 ### Kommandokapsel »Leibniz II« (`pod2`, 3 Sitze)
 Apollo-Kommandokapsel als Vorbild (Bildvorlage Simon): weißer Kegelstumpf, schwarzer Sockel
@@ -2510,7 +2551,18 @@ Alles danach läuft über **Uniforms** – kein Puffer wird je neu hochgeladen (
 - SpaceX-Endgame (Tech-Kette reuse→raptorSL→raptorVac→starshipT): `engRapSL`/`engRapVac` (effizienteste Triebwerke), `superheavy` + `starship`/`starshipTank` = **Kombi-Typen** (Tank UND Triebwerk: segStats/validate/radialHostIdx/Flammen-idle behandeln "superheavy"/"starship" mit); **Starship auf Superheavy braucht keinen Stufentrenner** – s. »Stufengrenzen: Trenner ODER Superheavy/Starship-Naht«, und aufs Droneship darf der Superheavy nicht (s. »Booster-Landeplätze«). Starship: bemannt (crewCapacity 6, `isCrewedStack`), Hitzeschutz (zählt als shield), `flaps:true`; Tanker `tanker:true` = unbemannt, keine Flaps. Bellyflop **[C]** (`toggleBellyflop`/`updateBelly`): flop (Nase horizontal, cdA+56 → Terminal ~85 m/s) → Flip (Trigger `alt ≤ vDown·2.6+burnDist·1.4+40`; unter ~200 m aktiviert = Crash) → Hoverslam; übersteuert Handsteuerung+SAS. Tanker: `settleCrewAndAssets` parkt ihn als Asset kind:"tanker", `checkTanker()` betankt <60 m/<4 m/s alle Segs voll & verbraucht ihn. Tutorial id "starship".
 - Karriere-Intro: `INTRO_PAGES`/`showIntro()` (Flugleiterin Lotte), einmalig via `Game.introSeen` beim ersten `UI.startCareer()`.
 - `Flight.step(dt)`: semi-implizit Euler; Warp `WARPS`, adaptives `maxDt`; Steuereingabe bricht Warp>2 ab; in der Atmosphäre max. 50× (`canWarp` + Auto-Drossel in `step`); Drag-Clamp `min(fd/(m*v), 0.5/dt)`; Auto-Cutoff am Manöverknoten (`nodeBurned`).
-- Agilität: `0.12 + 0.78*nRcs` (Rotation UND SAS) – ohne RCS bewusst sehr träge.
+- Agilität: `0.12 + 0.78*nRcs` (Rotation UND SAS) – ohne RCS bewusst sehr träge, und **der
+  RCS-Anteil zählt nur im Vakuum** (s. »RCS-Steuerdüsen«).
+- ⚠️⚠️ **AUF DER RAMPE HÄLT DIE KLAMMER** (`clamped = this.landed && !this.flew`, Wunsch
+  Simon: »die Rakete ist vor dem Start schon bewegbar, das ergibt keinen Sinn«): Bis zur
+  Zündung steuert WASD/QE gar nichts, SAS auch nicht; nur der Schub lässt sich mit ↑/↓ schon
+  vorwählen (das ist der Countdown). Bei Tastendruck kommt einmalig der Hinweis, erst
+  [Leertaste] zu drücken (`_clampMsg`).
+  `landed && !flew` ist GENAU dieser Zustand: `start()` setzt `flew=false`, `stage()` beim
+  Zünden sofort `flew=true` + `landed=false`. Ein Schiff, das später irgendwo LANDET, behält
+  `flew=true` und bleibt drehbar – vor dem Rückstart richtet man sich ja aus.
+  Verifiziert: Rampe ohne Zündung 2 s [D] → **0,00°**, nach [Leertaste] → 13,75°. Alle
+  Tutorials zünden zuerst und neigen danach, sind also unberührt.
   - ⚠️⚠️ **SAS dreht mit GENAU derselben Rate wie die Handsteuerung.** Der Slerp-Faktor ist
     `agility*dt / Restwinkel`, nicht `agility*1.6*dt`: ein Slerp-Faktor ist ein ANTEIL der
     Reststrecke, kein Winkel – bei 180° Abweichung waren das π·1,6 ≈ **5×** die
@@ -2553,16 +2605,23 @@ Alles danach läuft über **Uniforms** – kein Puffer wird je neu hochgeladen (
 ### RCS-Steuerdüsen: Gasstöße & Zischen (`rcsPuff` / `ensureRcsAudio` / `setRcsHiss`)
 Nur wenn `type:"rcs"` im Stack liegt – ohne Düsen dreht die Rakete über Flossen und
 Reaktionsräder und darf nicht pusten (verifiziert: 0 Partikel, Zischen 0).
-- ⚠️⚠️ **Und NUR IM VAKUUM** (`leibnizAlt(...) >= LEIBNIZ.atmoH` am Ende der &&-Kette von
-  `_rcsWasRot`, Wunsch Simon): In der Lufthülle lenkt eine Rakete über Gitterflossen und das
-  schwenkbare Triebwerk, die kleinen Kaltgasdüsen kämen gegen den Fahrtwind kaum an, und ihr
-  Gas wäre sofort verweht – ein Weißnebel-Stoß auf der Rampe sah entsprechend falsch aus.
-  ⚠️ Das ist **bewusst nur Optik + Ton**: `agility` bleibt unangetastet, sonst fiele die
-  Wendigkeit im Aufstieg von 0,90 auf 0,12 rad/s (7,5× träger) und jedes Aufstiegs-Tutorial
-  flöge sich anders. Verifiziert: Drehrate 103,13°/2 s bodennah **und** im Orbit identisch;
-  Stöße 0,1/30/69 km aus · 71/200 km an · Monti-Orbit an (luftlos, `leibnizAlt` dort riesig).
-  ⚠️ Die Höhenabfrage steht am ENDE der Kette, damit sie nur bei tatsächlicher Drehung
-  ausgewertet wird und nicht in jedem Substep.
+- ⚠️⚠️ **Und NUR IM VAKUUM – seit August 2026 auch in der PHYSIK** (`rcsVac =
+  leibnizAlt(...) >= LEIBNIZ.atmoH`, EINE Größe für Wendigkeit, Stöße und Zischen): In der
+  Lufthülle lenkt eine Rakete über Gitterflossen und das schwenkbare Triebwerk, die kleinen
+  Kaltgasdüsen kämen gegen den Fahrtwind kaum an, und ihr Gas wäre sofort verweht – ein
+  Weißnebel-Stoß auf der Rampe sah entsprechend falsch aus.
+  Bis August 2026 war das **bewusst nur Optik + Ton**; `agility` zählte `nRcs` in JEDER Höhe,
+  und eine Rakete mit einem Düsenring drehte im dichtesten Fahrtwind mit 0,90 rad/s = 51°/s
+  (»die Raketen kommen mir unter 70 km sehr agil vor«, Bug-Report Simon). Jetzt fällt der
+  RCS-Anteil in der Luft weg: `0.12 + 0.78*(rcsVac ? nRcs : 0)`.
+  - ⚠️ **Ohne RCS ändert sich NICHTS.** Kein Tutorial-Stack hat einen Ring in der Startstufe;
+    alle flogen den Aufstieg schon immer mit den 0,12 rad/s des Sockels. Betroffen sind nur
+    Schiffe MIT Ring – die werden in der Luft jetzt genauso träge wie alle anderen.
+  - **Gemessen** (2 s Tastendruck): ohne RCS 30 km 13,75° / 200 km 13,75° (unverändert) ·
+    mit RCS 30 km **13,75°** · 69 km 13,75° · **71 km 103,13°** · 200 km 103,13°.
+    Gegenprobe Flugbarkeit: Tutorial-Rakete »In den Orbit« (die HAT einen Ring), Gravity Turn
+    per simulierten Tastendrücken → **Orbit nach 191 s, Pe 75 km**, Nachlauf-Fehler des
+    Pitch-Reglers höchstens **2,1°**.
 - ⚠️⚠️ **Erzeugt wird in `frame()`, nicht in `step()`.** In step() ist `this.pos` der Zustand
   VOR der Integration – die Fahnen säßen konstant ein Frame hinter dem Schiff (gemessen 178 m
   bei 11 km/s). Außerdem läuft step() im Zeitraffer mehrfach pro Frame und würde den Pool
@@ -2707,6 +2766,82 @@ zweiten Schiff, kurz genug, dass der Anzug spürbar eine Flasche ist und kein Zu
   AG-Nachfrage – deshalb bewusst so gebaut.
 - [F] ist doppelt belegt: bei EVA am Boden Flagge, sonst Fairing (beides gleichzeitig gibt es
   nie – der Zweig hängt an `eva.onGround`).
+
+## 🛻 Rover »Krabbe« (`buildRoverMesh` / `deployRover` / `stepRover` / `roverSample`)
+Das Gegenstück zum Lander: Der Lander beantwortet »komme ich heil an?«, der Rover »was ist
+da eigentlich?«. Deshalb kann er genau das, was das Materiallabor »Curie« nicht kann –
+**Bodenproben an mehreren Stellen derselben Welt**, und dafür muss er wirklich fahren.
+Gebaut ist er nach dem Muster von `this.eva`: ein eigenes Objekt neben dem Schiff, das
+`stepRover` bewegt; umgeschaltet wird mit **[⇧V]**.
+- **Bauteil** `rover` (Tech `explore`, 900 kg wie Curiosity, Ø 9 × 10, 400 ⚡, 1500 🪙) reist
+  **HOCHKANT**: `buildPartMesh("rover")` dreht `buildRoverMesh(true)` um `rotation.x = π/2`
+  (Fahrtrichtung +Z wird +Y), dazu Adapterring und zwei Spanngurte. ⚠️ Mast und Bohrarm
+  klappen dafür an (`stowed`) – sonst ragt der 6 Einheiten hohe Mast weit über den Ø-9-Umriss
+  hinaus. So sitzt er bündig auf dem Sondenbus »Teller« (ebenfalls Ø 9) und passt unter eine
+  Nutzlastverkleidung, genau wie Curiosity in seiner Aeroshell.
+- **Im Starship** belegt er keine Stapelhöhe (`cargoInStarship`, aus `satInStarship` erweitert
+  auf `CARGO_TYPES = ["sat","rover"]`) und blockiert dafür den GANZEN Frachtraum
+  (`VAB.bayError`): Rover + Satellit wird abgelehnt (»das dann voll ist«, Simon), der Tanker
+  hat ohnehin keinen.
+- ⚠️⚠️ **Absetzen [N] nur GELANDET, nicht auf Leibniz, nicht auf Gasriesen**
+  (`roverTargetOk()` – EINE Quelle für Guard und Fehlermeldung). Auf Leibniz gibt es Straßen,
+  im Flug gibt es keinen Boden. [N] ist damit doppelt belegt: am Boden Rover, im Flug
+  Satellit – zwei Situationen, die sich nie überschneiden.
+- ⚠️⚠️ **`stepRover` MUSS an ZWEI Stellen laufen** – im normalen Ablauf UND im
+  `landed`-Zweig von `step()`, der vorzeitig zurückkehrt. Genau dieselbe Falle wie bei
+  `stepEVA`: dort blieb die Figur sonst im Inertialraum stehen, während der Mond unter ihr
+  wegflog (gemessen 312 km in 2 s).
+- **Fahren:** W/S vor/zurück (rückwärts halb so schnell), A/D lenken – das Fahrzeug dreht
+  sich, nicht die Kamera; ein Rover ist ein Fahrzeug, kein Schwebeobjekt. Die Geschwindigkeit
+  wird wie bei der EVA DIREKT gesetzt (ein Kraftmodell bräuchte Haftreibung, sonst schlittert
+  man bei 1,6 m/s² über den halben Mond), der radiale Anteil bleibt der Schwerkraft.
+- ⚠️ **`ROVER_CLEAR = 0`**, weil der Ursprung von `buildRoverMesh` auf der
+  RADAUFSTANDSFLÄCHE liegt (Räder mit Radius 1,25 auf y = 1,25). Bei der EVA-Figur ist das
+  anders – deren Füße liegen bei −0,65, deshalb steht dort `EVA_FOOT = 0,65`. Mit einem Wert
+  > 0 schwebte der Rover sichtbar. Verifiziert: Höhe über der Kugel 0,000.
+- ⚠️ **Die Räder sind GRUPPEN** (`name:"wheel"`, Reifen + vier Profilstege als Kinder).
+  Als Geschwister im Rover verlören die Stege beim Drehen ihren Versatz und lägen alle
+  deckungsgleich – die Drehung wäre unsichtbar.
+- ⚠️ **`deployRover` lässt das Schiff nachsacken:** Es wird um die Rover-Höhe kürzer, also
+  muss `landedRel` auf `b.R + height()/2 + clear` neu gesetzt werden (Formel wie in
+  `checkContact`). Ohne das schwebt es um die halbe Rover-Höhe – gemessen 5 Einheiten;
+  verifiziert 6,50 → 1,50.
+- **Strom:** ⚠️⚠️ Das Solardeck liefert BEWUSST weniger, als das Fahren zieht (`ROVER_SOLAR`
+  1,0 gegen 1,2 + 0,15). Der erste Wurf mit 1,6 ⚡/s machte die Batterie bedeutungslos – der
+  Balken stand nach einer halben Stunde Fahrt noch auf 400. Jetzt: am Tag ~19 min Fahrt und
+  +0,85 ⚡/s im Stehen, auf der **Nachtseite nach gut 5 Minuten Schluss** (Warten auf die
+  Sonne, Zeitraffer). Geladen wird über dieselbe `sunlit()`-Prüfung wie beim Schiff.
+- ⚠️ **Zeitraffer am Steuer auf 2× gedeckelt** (`canWarp`, wie EVA/Docking/Booster) – bei
+  1000× führe er in einem Wimpernschlag über den halben Mond. Der PARKENDE Rover bremst
+  nichts: Wer auf Sonnenlicht für seine Batterie wartet, soll vorspulen dürfen.
+- **🪨 Bodenproben [B]** (`roverSample`, `runExperiment` leitet am Steuer weiter):
+  `Game.roverSamples` (`"MINZI-1"` …), höchstens `ROVER_SAMPLES` = 3 je Welt, und jede
+  weitere verlangt `ROVER_SAMPLE_DIST` = 250 Einheiten (~90 m) Fahrstrecke seit der letzten.
+  ⚠️ **Diese Strecke ist der Kern:** Ohne sie stünde der Rover neben dem Lander und man
+  drückte dreimal [B] – dann wäre der Rover ein Knopf, kein Fahrzeug. Wissenschaft
+  `(R > 400 km ? 55 : 40)·(1 − 0,25·bisherige)`, dazu Wissenschaftler*innen-Bonus und
+  Stationslabor ×1,5; 20 ⚡ je Bohrung. Die ERSTE Probe geht sofort (auch Curiosity hat am
+  Landeplatz gebohrt), erst die zweite verlangt Fahrt.
+- **💡 Scheinwerfer [⇧L]** am Steuer (`toggleLamps` leitet weiter, wie bei der EVA-Stirnlampe):
+  echte SpotLights, kein additiver Kegel – dieselbe Lehre wie bei Rampe und Schiffsring.
+- **Reifenspur** im SELBEN `footMesh`-Ringpuffer wie die Fußspuren (nur breiter und doppelt,
+  links/rechts) – ein zweiter Puffer wäre ein zweiter Draw-Call für dasselbe Bild.
+- ⚠️⚠️ **Persistenz körperfest:** `settleCrewAndAssets` parkt einen zurückgelassenen Rover als
+  `{kind:"rover", body, dir:[x,y,z], charge, …}` (Cap 6) – `dir` ist der körperfeste
+  Einheitsvektor wie bei Anomalien und Flaggen; absolut gespeichert bliebe er im Sonnensystem
+  stehen, während der Planet darunter wegfliegt. `assetPos`/`assetVel` haben dafür einen
+  eigenen Zweig, `spawnAssets` ein Mesh, `frame()` richtet es auf, AdminCam ebenso;
+  `pumpToAsset` überspringt Rover (er hat gar keinen Tank).
+- ⚠️ **`startFromRover(a)` braucht ein Fahrzeug**, weil `Flight` ohne `this.v` nicht läuft.
+  Träger ist deshalb die **Landeplattform** (`["probeS","rover"]`), die sofort abgesetzt wird
+  und danebenstehen bleibt – kein Notbehelf, sondern das echte Bild (Pathfinder/Sojourner,
+  Curiosity-Abwurfstufe). `roverSolo` sorgt beim Zurückschalten für den ehrlichen Hinweis,
+  dass diese Plattform kein Triebwerk hat.
+- **Missionen** `roverMinzi` (120 🧪, req `minziLand`) und `roverFar` (NEWTON, 200 🧪, req
+  `roverMinzi` + `newtonSoi`) zählen über `Game.roverSamples`, also **persistent** – bewusst
+  NICHT als Zuwachs dieses Fluges (`_missBase`). Begründung wie bei `flagMonti`: Ein zweiter
+  Anlauf kostet hier eine interplanetare Reise, bei Satelliten und Relais nur einen
+  Leibniz-Flug.
 
 ## 📸 Fotomodus [⇧F] (`Flight.photo` / `photoPan` / `savePhoto` / `fxT`)
 Drei Dinge zusammen, sonst ist es kein Fotomodus:
@@ -2885,7 +3020,7 @@ Wer hier etwas ändert, ändert es dort UND in tutorials.js mit.)
 trägt nur noch Neustart/⚙️/Flug beenden (s. »Knopfleiste im Flug«). Damit ist `KEYMAP` die
 einzige Nachschlagestelle für eine vergessene Taste; sie ist über ⚙️ auch mitten im Flug
 erreichbar. Eine Taste ohne Eintrag dort ist für die AG unauffindbar.
-Space Stufe · T SAS (off/pro/retro/[node]/[tgt]) · P Schirm · **F Fairing – bei EVA am Boden: 🚩 Flagge, ⇧F 📸 Fotomodus** · N Satellit · G Panele · **Y Landebeine ein/aus** · **O Buchten, ⇧O Objektnamen in der Karte** · **R Booster zünden** · J Booster ab · **L Docken/Autopilot (<200 m), ⇧L 💡 Licht (Scheinwerferring am Schiff · bei EVA die Stirnlampe)** · **I Modul einbauen** · **C Bellyflop (Starship)** · **V EVA (im All ODER gelandet – zu Fuß: WASD laufen, ↑ hüpfen)** · **K Knoten, ⇧K Auto-Knoten (Bordcomputer setzt den Transfer-Knoten selbst)** · B Experiment · **M Karte, ⇧M Kartenfilter »nur Ziel«** · U ∞Tank (Sandbox) · **H HUD (4-stufig: alles → Knopfleiste weg → Instrumente weg (Navball/Balken/Crew) → alles weg)** · **⇧F Fotomodus (Bild einfrieren, freie Kamera, [⏎] speichert PNG)** · Esc Pause · ,/. Warp, **⇧. = Zeitsprung zum Knoten/Startfenster** · WASD/QE drehen · ↑↓ Schub · **X Schub aus, ⇧X Vollgas** · **Z = Ziel wählen (IMMER: auf der Rampe das Startfenster, im Flug Station/Tanker/Planeten)**
+Space Stufe · T SAS (off/pro/retro/[node]/[tgt]) · P Schirm · **F Fairing – bei EVA am Boden: 🚩 Flagge, ⇧F 📸 Fotomodus** · **N Satellit – am Boden einer FREMDEN Welt: 🛻 Rover absetzen** · G Panele · **Y Landebeine ein/aus** · **O Buchten, ⇧O Objektnamen in der Karte** · **R Booster zünden** · J Booster ab · **L Docken/Autopilot (<200 m), ⇧L 💡 Licht (Scheinwerferring am Schiff · bei EVA die Stirnlampe · am Steuer des Rovers dessen Scheinwerfer)** · **I Modul einbauen** · **C Bellyflop (Starship)** · **V EVA (im All ODER gelandet – zu Fuß: WASD laufen, ↑ hüpfen), ⇧V 🛻 zwischen Schiff und Rover umschalten (W/S fahren, A/D lenken)** · **K Knoten, ⇧K Auto-Knoten (Bordcomputer setzt den Transfer-Knoten selbst)** · **B Experiment – am Steuer des Rovers: 🪨 Bodenprobe** · **M Karte, ⇧M Kartenfilter »nur Ziel«** · U ∞Tank (Sandbox) · **H HUD (4-stufig: alles → Knopfleiste weg → Instrumente weg (Navball/Balken/Crew) → alles weg)** · **⇧F Fotomodus (Bild einfrieren, freie Kamera, [⏎] speichert PNG)** · Esc Pause · ,/. Warp, **⇧. = Zeitsprung zum Knoten/Startfenster** · WASD/QE drehen · ↑↓ Schub · **X Schub aus, ⇧X Vollgas** · **Z = Ziel wählen (IMMER: auf der Rampe das Startfenster, im Flug Station/Tanker/Planeten)**
 - ⚠️⚠️ **[Z] war bis August 2026 im Flug VOLLGAS und die Zielwahl brauchte ⇧Z** – »zu
   umständlich und verwirrend« (Simon), weil dieselbe Taste je nach Flugzustand etwas völlig
   anderes tat. Jetzt liegt der Schub komplett auf **[X]** (aus / ⇧ voll) und [Z] ist überall

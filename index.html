@@ -707,17 +707,21 @@ const KEYMAP = [
   {group:"Bordsysteme", keys:[
     ["P", "Fallschirm öffnen"],
     ["F", "Nutzlastverkleidung absprengen – <b>beim Außeneinsatz zu Fuß: Flagge setzen</b>"],
-    ["N", "Satellit aussetzen"],
+    ["N", "Satellit aussetzen – <b>am Boden einer fremden Welt: 🛻 Rover absetzen</b>"],
     ["G", "Solarpanele aus-/einfahren"],
     ["Y", "Landebeine aus-/einfahren"],
     ["O", "Servicebuchten öffnen/schließen"],
-    ["B", "Experiment durchführen"],
+    ["B", "Experiment durchführen – <b>am Steuer des Rovers: 🪨 Bodenprobe</b> (dafür muss er fahren!)"],
     ["L", "Docken – zwischen 30 und 200 m übernimmt der Docking-Autopilot"],
     ["⇧ L", "💡 <b>Licht an/aus</b>: am Schiff der Scheinwerferring »Nachtschicht« (0,4 ⚡/s), "+
-            "beim Außeneinsatz die <b>Stirnlampe</b> am Helm (kostenlos)"],
+            "beim Außeneinsatz die <b>Stirnlampe</b> am Helm (kostenlos), am Steuer des "+
+            "Rovers dessen <b>Scheinwerfer</b> (0,3 ⚡/s aus seiner eigenen Batterie)"],
     ["I", "Stationsmodul einbauen (angedockt)"],
     ["V", "Außeneinsatz (EVA) – im All oder gelandet; zu Fuß: WASD laufen, ↑ hüpfen. "+
           "<b>Achtung: nur 5 Minuten Sauerstoff im Anzug!</b> (Balken 🫁, füllt sich an Bord wieder auf)"],
+    ["⇧ V", "🛻 <b>zwischen Schiff und Rover umschalten</b> – am Steuer: <b>W/S</b> vor und "+
+            "zurück, <b>A/D</b> lenken. Der Rover fährt elektrisch: Batterie 400 ⚡, "+
+            "Solardeck lädt nur im Sonnenlicht"],
     ["C", "Bellyflop-Autopilot (nur Starship)"]
   ]},
   {group:"Navigation & Zeit", keys:[
@@ -1227,7 +1231,7 @@ const CATS = [
    ids:["battery","solar","rcs","lamp","nav"]},
   {id:"pay", short:"Nutzlast", icon:"🛰️", name:"Nutzlast",
    sub:"Was die Rakete eigentlich ins All bringen soll.",
-   ids:["bay","bayS","antenna","lab","satStd","satW","satK","satR","satS","satT","satD"]}
+   ids:["bay","bayS","antenna","lab","satStd","satW","satK","satNav","satR","satS","satT","satD","rover"]}
 ];
 const PARTS = {
   probePod:{name:"Sondenkapsel »Fernblick«",  type:"probe", mass:400,  w:10,h:10, tech:"start", charge:200,
@@ -1321,7 +1325,16 @@ const PARTS = {
            info:"Aerodynamischer Stauraum: verkleidet die ZWEI Bauteile DIREKT DARÜBER (z. B. Satellit + Batterie) und senkt den Luftwiderstand. Öffnen: [O]"},
   bayS:   {name:"Servicebucht S",            type:"bay", mass:45,  w:9,h:2.5, covers:1, tech:"surv",
            info:"Kompakte Bucht – verkleidet EIN Bauteil darüber, perfekt für Batterie oder Solarpanele. Öffnen: [O]"},
-  antenna:{name:"Antenne »Quassel«",         type:"antenna", mass:40,  w:4,h:5, tech:"payload", info:"Funkt Daten nach Leibniz."},
+  /* ⚠️⚠️ Die Antenne ist seit August 2026 ein RING (Ø 11 × 2,5) statt eines
+     dünnen Mastes (Ø 4 × 5) – Wunsch Simon: »sie ergibt strukturell zwischen
+     zwei Modulen keinen Sinn und sieht merkwürdig aus«. Zu Recht: Ein 4er-Mast
+     zwischen zwei Ø-10-Bauteilen sah aus, als sei die Rakete an der Stelle
+     durchgebrochen. Jetzt dasselbe Bauprinzip wie der RCS-Ring und der
+     Scheinwerferring »Nachtschicht«: eine Manschette, die den Stapel bündig
+     durchlaufen lässt, mit den Funkantennen SEITLICH daran – und damit passt
+     sie auch sauber in eine Servicebucht M (BAY_FITS kennt `antenna` längst). */
+  antenna:{name:"Antenne »Quassel«",         type:"antenna", mass:40,  w:11,h:2.5, tech:"payload",
+           info:"Funkmanschette mit vier ausklappbaren Richtantennen – sitzt bündig im Stapel und passt in eine <b>Servicebucht M</b>.<br>⚠️ <b>Pflicht für jede SONDE, die Leibniz verlässt!</b> Innerhalb von Leibniz' Einflusssphäre funkt sie auch ohne. Draußen im Sonnenorbit (Minzi, Kepler, Huygens, Newton) ist ohne Antenne <b>Funkstille</b>: Eine unbemannte Sonde lässt sich dann weder drehen noch zünden. Zusätzlich braucht es Relais-Satelliten im Netz. Antenne + Solarpanele an einem Sondenkern = Relais [N]."},
   /* ⚠️⚠️ »Lorenz« ist der STANDARD-Satellit – das Teil, das gemeint ist,
      wann immer eine Mission einfach nur »einen Satelliten« verlangt (erster
      Satellit, tiefer Orbit, Schräglage, Molnija, Polarorbit, Synchronbahn,
@@ -1334,6 +1347,16 @@ const PARTS = {
      Sonderwunsch beantwortet die Frage »welchen denn?« von selbst. */
   satStd: {name:"Satellit »Lorenz«",         type:"sat", mass:190, w:8,h:6, tech:"payload",
            info:"Der Allzweck-Satellit: Funkschüssel, Batterie, Solarflügel – mehr braucht es nicht. Er stellt KEINE Bedingung an die Bahn und ist damit immer dann der richtige, wenn eine Mission einfach nur »einen Satelliten« verlangt. Mit [N] dort aussetzen, wo die Mission ihn haben will."},
+  /* ⚠️⚠️ NAVIGATION HAT IHREN EIGENEN SATELLITEN (August 2026, Wunsch Simon:
+     »die GPS-Konstellation sollte nicht der Lorenz-Sat sein – diese Technik ist
+     so fundamental, dass sie einen eigenen Satelliten verdient hat«).
+     Er ist mit 340 kg bewusst SCHWERER als »Lorenz« (190 kg): Ein Navi-Satellit
+     schleppt eine Atomuhr mit, dazu die schwere Sendeantenne, mit der sein
+     Signal noch auf dem Pausenhof ankommt – und drei davon auf 2000 km zu
+     heben ist genau die Aufgabe, um die es in »Navigation II« geht.
+     Die Missionen gps1/gps3 zählen NUR diesen Typ (s. `geoSatCount`). */
+  satNav: {name:"Navigationssatellit »Peilsender«", type:"sat", mass:340, w:9,h:8, tech:"fine",
+           info:"Der Satellit für das <b>Navi-Netz</b> über Leibniz: Atomuhr an Bord, dazu die große Sendeantenne nach unten. Er funktioniert NUR im <b>synchronen Orbit</b> (kreisrund, 1850–2150 km) – nur von dort steht er immer über derselben Stelle. Drei Stück = flächendeckendes GPS (Missionen »Navigation I & II«). Aussetzen: [N]"},
   satW:   {name:"Wettersatellit »Wolkengucker«", type:"sat", mass:200, w:8,h:6, tech:"payload",
            info:"Kameras für Wolken & Stürme über Leibniz. In STABILEM Orbit aussetzen [N] – Karriere-Mission!"},
   satR:   {name:"Forschungssatellit »Strahlenspäher«", type:"sat", mass:280, w:8,h:7, tech:"fine",
@@ -1346,6 +1369,15 @@ const PARTS = {
            info:"Der große Spiegel – unser »Hubble«. Vom Boden aus verwackelt die Luft jedes Bild; erst ÜBER der Atmosphäre wird es scharf. In einem hohen Orbit aussetzen (Pe > 250 km) [N] – danach sind die fernen PLANETEN und ihre MONDE im Universum-Bildschirm keine ??? mehr! (Für die winzigen Kleinkörper reicht selbst dieser Spiegel nicht – dafür gibt es den »Rundumblick«.)"},
   satD:   {name:"Durchmusterungs-Teleskop »Rundumblick«", type:"sat", mass:460, w:10,h:10, tech:"fine",
            info:"Kein großer Spiegel, dafür ein RIESIGES Blickfeld: Diese Kamera fotografiert nicht EIN Ziel, sondern nach und nach den ganzen Himmel und vergleicht die Bilder – was sich zwischen den Sternen bewegt, ist ein Kleinkörper. Dafür muss sie über die POLE fliegen: In einem Polarorbit (Bahnneigung > 75°, Pe > 200 km) wandert der Streifen, den sie absucht, über die ganze Himmelskugel. Aussetzen: [N]"},
+  /* ⚠️⚠️ Der ROVER reist HOCHKANT (Ø 9 × 13): So steht er senkrecht auf dem
+     Sondenbus »Teller« (der ist ebenfalls Ø 9, also bündig) und passt trotzdem
+     unter eine Nutzlastverkleidung – genau wie Curiosity, der zusammengefaltet
+     in seiner Aeroshell steckt und sich erst am Boden aufrichtet.
+     Im Starship-Frachtraum belegt er GAR KEINE Stapelhöhe (s. cargoInStarship)
+     und blockiert dafür den ganzen Laderaum (s. VAB.bayError) – mit Rampe und
+     ausgeklapptem Fahrwerk ist da neben ihm nichts mehr. */
+  rover:  {name:"Rover »Krabbe«",             type:"rover", mass:900, w:9,h:10, tech:"explore", charge:400,
+           info:"Sechsrad-Rover mit eigener Batterie (400 ⚡) und Solardeck – nach dem Vorbild von Curiosity.<br>Auf einer FREMDEN Welt landen und mit <b>[N]</b> absetzen (nicht auf Leibniz und nicht im Flug!). Mit <b>[⇧V]</b> wechselst du zwischen Schiff und Rover hin und her, gefahren wird mit <b>W/S</b> (vor/zurück) und <b>A/D</b> (lenken), <b>[⇧L]</b> schaltet die Scheinwerfer ein.<br>Sein Bohrer nimmt <b>Bodenproben [B]</b> – etwas, das das Materiallabor nicht kann. Dafür muss er wirklich FAHREN: Jede Probe braucht ein gutes Stück Strecke zur letzten. Bleibt er am Ende zurück, steht er im Hangar unter »🛰️ Objekte im All« und du kannst später weiterfahren."},
   fairing:{name:"Nutzlast-Fairing",          type:"fairing", mass:120, w:12,h:5, tech:"payload", info:"Halber Luftwiderstand. Mit [F] absprengen!"},
   tankXS: {name:"Mini-Tank",                 type:"tank", mass:120, fuel:700, w:8,h:9, tech:"fine", info:"0,7 t für Satelliten-Manöver."},
   engT:   {name:"Triebwerk »Floh«",          type:"engine", mass:80, thrust:8000, isp:320, w:8,h:5, tech:"fine", info:"Winziges Manövriertriebwerk (8 kN)."},
@@ -1411,7 +1443,7 @@ function stackYBot(stack){
   let yy = 0;
   for(let i=stack.length-1;i>=0;i--){
     yBot[i] = yy;
-    if(!isRadial(stack[i]) && !satInStarship(stack, stack[i])) yy += PARTS[stack[i]].h;
+    if(!isRadial(stack[i]) && !cargoInStarship(stack, stack[i])) yy += PARTS[stack[i]].h;
   }
   return yBot;
 }
@@ -1424,18 +1456,20 @@ function stackYBot(stack){
 function segHasRaptor(seg){
   return !!seg && (seg.parts||[]).some(id=>PARTS[id] && PARTS[id].raptor);
 }
-/* Sitzt ein Starship MIT Frachtraum im Stack, reisen Satelliten darin
-   (PEZ-Dispenser wie bei Starlink): sie belegen dann keine Stack-Höhe und
-   werden nicht gemalt. ⚠️ Der Tanker hat `bay:0` – bei ihm stapeln sich
-   Satelliten ganz normal oben drauf, sonst schmuggelt man Nutzlast an der
-   Höhen- UND der Frachtraum-Grenze vorbei. Wie viel hineinpasst, prüft
-   `VAB.bayError` schon in der Halle. */
-function satInStarship(stack, id){
-  return PARTS[id].type==="sat" &&
+/* Sitzt ein Starship MIT Frachtraum im Stack, reist die Nutzlast DARIN
+   (PEZ-Dispenser wie bei Starlink): sie belegt dann keine Stack-Höhe und wird
+   nicht gemalt. Das gilt für Satelliten UND für den Rover »Krabbe« – beide
+   verlassen das Schiff seitlich bzw. über die Rampe, nicht über die Spitze.
+   ⚠️ Der Tanker hat `bay:0` – bei ihm stapeln sich Satelliten ganz normal oben
+   drauf, sonst schmuggelt man Nutzlast an der Höhen- UND der Frachtraum-Grenze
+   vorbei. Wie viel hineinpasst, prüft `VAB.bayError` schon in der Halle. */
+const CARGO_TYPES = ["sat","rover"];
+function cargoInStarship(stack, id){
+  return CARGO_TYPES.includes(PARTS[id].type) &&
          stack.some(x=>PARTS[x].type==="starship" && PARTS[x].bay > 0);
 }
 function stackHeight(stack){
-  return stack.reduce((a,id)=>a+(isRadial(id)||satInStarship(stack,id)?0:PARTS[id].h),0);
+  return stack.reduce((a,id)=>a+(isRadial(id)||cargoInStarship(stack,id)?0:PARTS[id].h),0);
 }
 /* Bemannt? Kapsel ODER (Nicht-Tanker-)Starship.
    Kapazität: Kapsel `crew` (Leibniz I = 1, Leibniz II = 3) + 1 mit Labor, Starship 6. */
@@ -1479,7 +1513,8 @@ const PART_COSTS = {
   interXS:30, inter:50, interM:70, interL:90, interXL:140,
   legs:90, rcs:130, lamp:110, srb:150, fin:25, gridfin:240, tankL:350, engMain:650, srbL:300,
   sb2:260, sb4:500, probe:180, solar:70, battery:50, nav:260, bay:80, bayS:50, antenna:60,
-  satStd:300, satW:320, satR:420, satS:550, satK:380, satT:780, satD:700, fairing:80, tankXS:70, engT:120, dock:100,
+  satStd:300, satW:320, satNav:520, satR:420, satS:550, satK:380, satT:780, satD:700,
+  rover:1500, fairing:80, tankXS:70, engT:120, dock:100,
   engRapSL:900, engRapVac:1100, superheavy:2600, starship:4200, starshipTank:3200
 };
 for(const [id,c] of Object.entries(PART_COSTS)) if(PARTS[id]) PARTS[id].cost = c;
@@ -1598,6 +1633,9 @@ function assetShipName(stack){
 }
 /* "" = fliegbar, sonst der Grund im Klartext (steht als Tooltip am Knopf). */
 function assetFlyReason(a){
+  // 🛻 Ein Rover fliegt nicht – er FÄHRT, und dafür braucht er weder Kapsel
+  // noch Triebwerk. Er ist immer wieder übernehmbar (s. Flight.startFromRover).
+  if(a && a.kind==="rover") return "";
   const st = ((a && a.stack) || []).filter(id=>PARTS[id]);
   if(!st.length)
     return "Von diesem Objekt sind keine Bauteil-Daten gespeichert – es lässt sich nur beobachten.";
@@ -1607,7 +1645,7 @@ function assetFlyReason(a){
     return "Ohne Triebwerk kommt es nicht mehr von der Stelle.";
   return "";
 }
-const ASSET_ICON = {ship:"🚀", tanker:"⛽", wreck:"🆘", sat:"📡"};
+const ASSET_ICON = {ship:"🚀", tanker:"⛽", wreck:"🆘", sat:"📡", rover:"🛻"};
 /* ---------- Orbitale Tankstellen ----------------------------------------
    Ein geparktes Objekt trägt seinen Treibstoff im Schnappschuss (`fuel`, JE
    STUFE). ⚠️ Feststoff (`srb`) zählt NICHT mit: Ein Feststoffbooster lässt sich
@@ -1961,9 +1999,16 @@ function newRoster(){
    Bemannt = immer steuerbar. Sonden: nahe Leibniz reicht die Bodenstation,
    weiter draußen braucht es eine Antenne an Bord UND Relais-Satelliten. */
 function commRelays(){ return (Game.relays||0) + (stationHasMod("modFunk")?2:0); }
-/* Satelliten im Synchronband – EINE Quelle für Missions-Check und Nullpunkt. */
+/* NAVIGATIONS-Satelliten im Synchronband – EINE Quelle für Missions-Check und
+   Nullpunkt der GPS-Kette (gps1/gps3).
+   ⚠️⚠️ Gezählt wird seit August 2026 nur noch der »Peilsender« (`navsat`), nicht
+   mehr jeder beliebige Satellit im Band (Wunsch Simon): Ein Navi-Netz braucht
+   Atomuhren an Bord, ein Wettersatellit auf derselben Bahn sendet keine
+   Zeitzeichen. `migrateGame` schenkt Bestands-Saves ihre schon geparkten
+   GEO-Satelliten als Navi-Sats – sonst nimmt das Update ihnen rückwirkend eine
+   fertige Konstellation weg. */
 function geoSatCount(){
-  return (Game.assets||[]).filter(a=>a.kind==="sat" && a.body==="LEIBNIZ" &&
+  return (Game.assets||[]).filter(a=>a.kind==="sat" && a.navsat && a.body==="LEIBNIZ" &&
     a.alt>GEO_MIN && a.alt<GEO_MAX).length;
 }
 function commCheck(stack, pos, t){
@@ -2222,7 +2267,7 @@ const TECH = [
   {id:"fine",      name:"Feinwerktechnik",        cost:40,  req:["payload"],            desc:"Miniatur-Antriebe für präzise Satelliten-Manöver."},
   {id:"heavy",     name:"Schwerlast-Raketen",     cost:60,  req:["advProp"],            desc:"Große Tanks, großes Triebwerk – große Ziele."},
   {id:"heavyPlus", name:"Schwerlast II",          cost:80,  req:["heavy"],              desc:"Der monströse »Donner«-Booster."},
-  {id:"explore",   name:"Erkundung",              cost:90,  req:["surv","advProp"],     desc:"Landebeine für fremde Welten."},
+  {id:"explore",   name:"Erkundung",              cost:90,  req:["surv","advProp"],     desc:"Alles fürs Ankommen auf einer fremden Welt: <b>Landebeine</b> – und den <b>Rover »Krabbe«</b>, der dort losfährt und Bodenproben bohrt. Aus dem Orbit sieht ein Planet aus wie eine Landkarte; woraus er besteht, verrät er erst, wenn jemand hinfährt."},
   {id:"navcomp",   name:"Bordcomputer",           cost:55,  req:["advProp","mission2"], desc:"Bahnmechanik an Bord: Mit dem »Rechenknecht« im Stack kannst du im Flug einen PLANETEN oder MOND als Ziel wählen [Z] – das Spiel rechnet dir Transferfenster, Zündpunkt, Δv und die dichteste Annäherung aus. Ohne ihn bleibt alles beim Alten: Leibniz-Orbits, »Große Pause« und Tanker gehen weiterhin ohne."},
   {id:"future",    name:"Zukunftstechnik",        cost:140, req:["heavy","payload"],    desc:"Atomantrieb – interplanetare Reisen werden komfortabel."},
   {id:"reuse",     name:"Wiederverwendbarkeit",   cost:50,  req:["heavy"],              desc:"Gitterflossen + Landeautopilot: Die erste Stufe landet wie eine Falcon 9 – und bringt ihr Geld zurück! (Ohne Landeplatz wassert sie im Ozean: 50 % Bergungswert.)"},
@@ -2390,16 +2435,21 @@ const MISSIONS = [
   {id:"satIncl", name:"Schräglage 55°", desc:"Starte vom LMG-Startplatz (55° Nord) nach Osten und setze einen Satelliten in einem Orbit mit 45–65° Inklination aus [N] (»Lorenz« genügt). Der Breitengrad der Rampe wird automatisch zur Bahnneigung – echte Physik!", sci:40,
    req:["satLeo"], check:s=>s.satDeploys.some(d=>d.body==="Leibniz"&&d.pe>70000&&d.ap>0&&d.inc>=45&&d.inc<=65),
    orbitGoal:{body:"LEIBNIZ", alt:120000, incMin:45, incMax:65, label:"55°-Orbit"}},
-  {id:"satEllip", name:"Steilpass (hochelliptisch)", desc:"Bring einen Satelliten in eine ELLIPSE: Periapsis 70–250 km, Apoapsis über 1500 km – wie die russischen Molnija-Funksatelliten. Aussetzen [N] (»Lorenz« genügt).", sci:50,
+  {id:"satEllip", name:"Steilpass (hochelliptisch)", desc:"Bring einen Satelliten in eine ELLIPSE: Periapsis 70–250 km, Apoapsis über 1500 km – wie die russischen Molnija-Funksatelliten. Beides muss stimmen: Nur die Apoapsis hochziehen genügt NICHT, die Periapsis muss unten BLEIBEN. Der Ring in der Karte [M] zeigt genau so eine Ellipse (Leibniz sitzt in einem Brennpunkt!). Aussetzen [N] (»Lorenz« genügt).", sci:50,
    req:["satLeo","highOrbit"], check:s=>s.satDeploys.some(d=>d.body==="Leibniz"&&d.pe>70000&&d.pe<250000&&d.ap>1.5e6),
-   orbitGoal:{body:"LEIBNIZ", alt:1.5e6, apMin:1.5e6, peMax:250000, label:"Molnija-Bahn (Ap > 1500 km)"}},
+   /* ⚠️ peAlt/apAlt statt alt: die einzige Mission mit einem ELLIPTISCHEN Ziel –
+      als Kreis gezeichnet war der Ring schlicht falsch (s. buildGoalRings). Die
+      gemalte Bahn (150 × 1600 km) erfüllt alle vier Bedingungen, ist also eine
+      gültige Lösung und kein bloßes Symbolbild. */
+   orbitGoal:{body:"LEIBNIZ", alt:1.5e6, peAlt:150000, apAlt:1.6e6,
+              apMin:1.5e6, peMax:250000, label:"Molnija-Ellipse (Pe ≈150 km · Ap >1500 km)"}},
   {id:"geo1", name:"Synchroner Orbit", desc:"Ein Leibniz-Tag dauert 14.000 s – und in ≈2000 km Höhe braucht ein Umlauf GENAU so lange: Der Satellit steht scheinbar still am Himmel! Erreiche einen Kreis-Orbit zwischen 1850 und 2150 km (blauer Ring in der Karte).", sci:40,
    req:["highOrbit"], check:s=>s.body===LEIBNIZ && isGeoOrbit(s.pe, s.ap),
    orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, label:"Synchronbahn ≈2000 km"}},
-  {id:"gps1", name:"Navigation I: »Schulweg«", desc:"Das Navi-Projekt beginnt! Setze einen Satelliten im SYNCHRONEN Orbit aus (kreisrund, 1850–2150 km) [N] – »Lorenz« genügt. Es zählt der Satellit, den du in DIESEM Flug aussetzt – schon geparkte Sats lösen den Auftrag nicht aus. Von dort sieht er immer dieselbe Seite von Leibniz.", sci:50,
+  {id:"gps1", name:"Navigation I: »Schulweg«", desc:"Das Navi-Projekt beginnt! Dafür gibt es einen eigenen Satelliten: den <b>»Peilsender«</b> (Nutzlast, Forschung »Feinwerktechnik«) – mit Atomuhr an Bord, denn ein Navi-Signal ist nichts als eine sehr genaue Uhrzeit. Setze einen davon im SYNCHRONEN Orbit aus (kreisrund, 1850–2150 km) [N]. Es zählt der Satellit aus DIESEM Flug – schon geparkte lösen den Auftrag nicht aus.", sci:50,
    req:["geo1","sat1"], check:s=>s.geoSats>=1 && s.geoSatsNew>=1,
    orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, label:"Synchronbahn ≈2000 km"}},
-  {id:"gps3", name:"Navigation II: GPS-Konstellation", desc:"DREI Navigationssatelliten im synchronen Orbit = flächendeckendes GPS für Leibniz! Baue die Konstellation auf 3 Satelliten aus – mehrere Flüge oder gleich mehrere »Lorenz« auf einer Rakete (jeder wird einzeln mit [N] abgestoßen). Erfüllt ist der Auftrag in dem Flug, in dem der fehlende Satellit dazukommt.", sci:90,
+  {id:"gps3", name:"Navigation II: GPS-Konstellation", desc:"DREI »Peilsender« im synchronen Orbit = flächendeckendes GPS für Leibniz! Warum drei? Aus EINER Laufzeit bekommt man nur eine Entfernung – erst mehrere Signale schneiden sich in einem Punkt. Baue die Konstellation auf 3 Navigationssatelliten aus: mehrere Flüge oder gleich mehrere »Peilsender« auf einer Rakete (jeder wird einzeln mit [N] abgestoßen). Erfüllt ist der Auftrag in dem Flug, in dem der fehlende dazukommt.", sci:90,
    req:["gps1"], check:s=>s.geoSats>=3 && s.geoSatsNew>=1,
    orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, label:"Synchronbahn ≈2000 km"}},
   {id:"satSonne", name:"Sonnenspäher", desc:"Verlasse Leibniz' Gravitationssphäre und setze einen Satelliten in einem Orbit um die SONNE aus [N] (»Lorenz« genügt). Antenne + Solar nicht vergessen – so weit draußen braucht die Sonde Funkkontakt (1 Relais)!", sci:65,
@@ -2467,7 +2517,17 @@ const MISSIONS = [
   {id:"newtonSoi",name:"Expedition Newton",  desc:"Erreiche den Eisriesen Newton am Rand des Systems – die weiteste Reise (Atomantrieb empfohlen!).", sci:85,
    req:["minziSoi"], check:s=>s.body===NEWTON},
   {id:"newtonLand",name:"Newton-Landung",    desc:"Lande auf dem Eisriesen – 11 m/s² Schwerkraft verlangen ALLES von deinem Lander!", sci:130,
-   req:["newtonSoi"], check:s=>s.landed && s.body===NEWTON}
+   req:["newtonSoi"], check:s=>s.landed && s.body===NEWTON},
+  /* ⚠️ Die beiden Rover-Missionen zählen über `Game.roverSamples` und damit
+     PERSISTENT – nicht als Zuwachs dieses Fluges (wie flagMonti, anomaly1 und
+     die Kleinkörper-Scans, s. _missBase). Grund ist derselbe: Ein zweiter
+     Anlauf kostet hier eine interplanetare Reise. Bei Satelliten, Relais und
+     Stationsmodulen ist die Wiederholung ein einzelner Leibniz-Flug – dort
+     zählt bewusst nur der Zuwachs. */
+  {id:"roverMinzi",name:"Rover »Krabbe« auf Minzi", desc:"Aus dem Orbit sieht ein Planet aus wie eine Landkarte – woraus er BESTEHT, verrät er erst, wenn jemand hinfährt und bohrt. Bring den Rover »Krabbe« (Forschung »Erkundung«) nach Minzi: landen, mit [N] absetzen, mit [⇧V] ans Steuer und mit [B] eine BODENPROBE nehmen. Fahren nicht vergessen – zwei Löcher nebeneinander liefern dieselbe Antwort!", sci:120,
+   req:["minziLand"], check:s=>s.roverBodies.includes("MINZI")},
+  {id:"roverFar", name:"Rover am Rand des Systems", desc:"Dieselbe Frage, 70 Millionen km weiter draußen: Woraus besteht die Eiswelt NEWTON? Setz dort einen zweiten Rover ab und nimm eine Bodenprobe [B]. Das ist die schwerste Fracht auf der weitesten Strecke – und bei 11 m/s² ist die Landung selbst schon die halbe Mission.", sci:200,
+   req:["roverMinzi","newtonSoi"], check:s=>s.roverBodies.includes("NEWTON")}
 ];
 function missionAvailable(m){
   return !Game.done.includes(m.id) && m.req.every(id=>Game.done.includes(id));
@@ -2504,7 +2564,8 @@ function newGame(){
     pad:"lmg",                       // gewählte Startrampe
     telescope:false,                 // »Weitblick« im Orbit? → Planeten & Monde ohne ???
     survey:false,                    // »Rundumblick« im Polarorbit? → Kleinkörper ohne ???
-    assets:[]};                      // zurückgelassene Sats/Wracks im Orbit
+    roverSamples:[],                 // 🪨 Bodenproben des Rovers ("MINZI-1", …)
+    assets:[]};                      // zurückgelassene Sats/Wracks/Rover
 }
 /* Alte Spielstände auf neue Felder heben (Geld, Mehrfach-Missionen) */
 function migrateGame(){
@@ -2572,6 +2633,15 @@ function migrateGame(){
   if(typeof Game.survey !== "boolean")
     Game.survey = Game.done.includes("scope2") || (Game.asteroidsScanned||[]).length > 0 ||
                   ["ast1","comet1","astAll"].some(id=>Game.done.includes(id));
+  /* Bestands-Saves: Die GPS-Kette zählt jetzt nur noch »Peilsender« (s.
+     geoSatCount). Wer unter der alten Regel schon Satelliten ins Synchronband
+     gebracht hat, hat die Arbeit getan – seine geparkten GEO-Sats gelten
+     deshalb rückwirkend als Navi-Satelliten. Alles außerhalb des Bandes bleibt
+     unberührt: Dort war noch nie eine Konstellation. */
+  for(const a of (Game.assets||[]))
+    if(a && a.kind==="sat" && a.navsat===undefined)
+      a.navsat = a.body==="LEIBNIZ" && a.alt>GEO_MIN && a.alt<GEO_MAX;
+  if(!Array.isArray(Game.roverSamples)) Game.roverSamples = [];   // 🛻 Bodenproben
 }
 /* Auto-Save: Fortschritt überlebt das Schließen des Browsers.
    (Der JSON-Download bleibt für Backups & Rechnerwechsel.) */
@@ -3377,6 +3447,24 @@ function renderMissionControl(list){
       }).join("")
     : `<p style="color:var(--muted)">Noch keine Flagge im Boden. Lande mit Crew auf einer Welt,
         steig mit <b>[V]</b> aus und stell mit <b>[F]</b> die LMG-Flagge auf – sie bleibt für immer stehen.</p>`);
+  // --- 🪨 Bodenproben des Rovers ---
+  sec("🪨 Bodenproben");
+  const samples = Game.roverSamples||[];
+  const bySampleBody = {};
+  for(const s of samples) bySampleBody[String(s).split("-")[0]] =
+    (bySampleBody[String(s).split("-")[0]]||0)+1;
+  card(samples.length
+    ? `<p style="margin-bottom:8px;">Im Labor: <b>${samples.length}</b> Probe(n) von
+        <b>${Object.keys(bySampleBody).length}</b> Welt(en).</p>`+
+      Object.entries(bySampleBody).map(([key,k])=>{
+        const b = BODY_BY_NAME()[key];
+        return `<div style="margin:3px 0;">🪨 <b>${b?b.name:key}</b>
+          <small style="color:var(--muted)">– ${k} von ${ROVER_SAMPLES} Proben</small></div>`;
+      }).join("")
+    : `<p style="color:var(--muted)">Noch kein Gestein in der Hand. Der <b>Rover »Krabbe«</b>
+        (Forschung »Erkundung«) fährt auf fremden Welten und bohrt mit <b>[B]</b> Proben –
+        etwas, das das Materiallabor nicht kann. Aber er muss dafür wirklich FAHREN:
+        zwei Löcher nebeneinander liefern dieselbe Antwort.</p>`);
   // --- Orbit-Inventar ---
   const assets = Game.assets||[];
   if(assets.length){
@@ -3385,9 +3473,12 @@ function renderMissionControl(list){
       sich in der Montagehalle unter 📂 Hangar → »🛰️ Objekte im All« wieder übernehmen.</p>`+
       assets.map(d=>{
       const b = BODY_BY_NAME()[d.body];
+      const where = d.kind==="rover" ? "steht auf "+(b?b.name:d.body)
+                                     : (d.alt/1000).toFixed(0)+"-km-Orbit um "+(b?b.name:d.body);
       return `<div style="margin:3px 0;">${ASSET_ICON[d.kind]||"📡"} <b>${d.name}</b>
-        <small style="color:var(--muted)">– ${(d.alt/1000).toFixed(0)}-km-Orbit um ${b?b.name:d.body}
-        ${d.relay?" · Funknetz-Relais":""}${assetFlyReason(d)?"":" · steuerbar 🚀"}</small></div>`;
+        <small style="color:var(--muted)">– ${where}
+        ${d.relay?" · Funknetz-Relais":""}${assetFlyReason(d)?"":
+          (d.kind==="rover"?" · fahrbereit 🛻":" · steuerbar 🚀")}</small></div>`;
     }).join(""));
   }
 }
@@ -3929,7 +4020,8 @@ const AdminCam = {
       const b = BODY_BY_NAME()[d.body]; if(!b) continue;
       const dot = new THREE.Mesh(new THREE.SphereGeometry(8000, 10, 6),
         new THREE.MeshBasicMaterial({color:
-          d.kind==="wreck" ? 0xe05555 : d.kind==="tanker" ? 0xe8c540 : 0x5fc46a}));
+          d.kind==="wreck" ? 0xe05555 : d.kind==="tanker" ? 0xe8c540 :
+          d.kind==="rover" ? 0xe8a33d : 0x5fc46a}));
       this.scene.add(dot);
       this.assetDots.push({d, b, dot});
     }
@@ -3994,6 +4086,12 @@ const AdminCam = {
     // hier ist nur noch die Station zu setzen, die läuft on rails.
     this.stationObj.position.copy(stationPos(this.t));
     for(const o of (this.assetDots||[])){
+      // 🛻 Rover liegen auf keiner Bahn – sie stehen körperfest auf der Oberfläche
+      if(o.d.kind==="rover" && o.d.dir){
+        o.dot.position.copy(bodyPos(o.b, this.t))
+          .addScaledVector(V3(o.d.dir[0], o.d.dir[1], o.d.dir[2]).normalize(), o.b.R);
+        continue;
+      }
       const r = o.b.R + o.d.alt, w = Math.sqrt(o.b.mu/Math.pow(r,3));
       const aA = o.d.phase + w*this.t;
       o.dot.position.copy(bodyPos(o.b, this.t)).add(V3(Math.cos(aA)*r, 0, -Math.sin(aA)*r));
@@ -4543,6 +4641,43 @@ const EVA_FOOT = 0.65, EVA_WALK = 3.5, EVA_JUMP = 2.2;
 /* Fußspuren im Regolith (s. Flight.addFootprint): Ringpuffer-Größe und
    Schrittlänge. 0,85 Einheiten ≈ ein Schritt der Figur (sie ist ~2,3 hoch). */
 const FOOT_MAX = 140, FOOT_STEP = 0.85;
+/* ================================================================
+   🛻 ROVER »Krabbe«  (Vorbild: Curiosity / Perseverance)
+   ----------------------------------------------------------------
+   Ein Rover ist das Gegenstück zum Lander: Der Lander beantwortet »komme ich
+   heil an?«, der Rover »was ist da eigentlich?«. Deshalb kann er GENAU das,
+   was das Materiallabor »Curie« nicht kann – Bodenproben, und zwar an
+   mehreren Stellen, für die man wirklich fahren muss.
+   ⚠️⚠️ Er fährt nur auf FREMDEN Welten (s. Flight.roverTargetOk): auf Leibniz
+   gibt es Straßen, und im Vakuum – also im Flug – gibt es keinen Boden. Genau
+   so hat Simon es gewollt, und es ist zugleich die einfachste Regel.
+   ⚠️ Tempo: 2,2 Einheiten/s ≈ 0,8 m/s. Curiosity schafft 0,04 m/s, das wäre in
+   einer AG-Stunde nicht zu ertragen; deutlich schneller sähe es dagegen nach
+   Rennwagen aus statt nach Sechsrad-Fahrwerk auf Geröll. */
+const ROVER_SPEED = 2.2;      // Einheiten/s vorwärts (rückwärts halb so schnell)
+const ROVER_TURN  = 1.1;      // rad/s Lenkung
+/* ⚠️ Höhe des Rover-URSPRUNGS über der Kugel – und die ist 0, weil der Ursprung
+   von `buildRoverMesh` auf der RADAUFSTANDSFLÄCHE liegt (die Räder haben Radius
+   1,25 und sitzen auf y = 1,25, berühren also y = 0). Bei der EVA-Figur ist das
+   anders: deren Füße liegen bei y = −0,65, deshalb steht dort EVA_FOOT = 0,65.
+   Mit einem Wert > 0 schwebte der Rover sichtbar über dem Boden. */
+const ROVER_CLEAR = 0;
+/* Strombilanz: Fahren kostet, Stehen kaum, die Solarzellen laden nur im
+   Sonnenlicht (dieselbe `sunlit()`-Prüfung wie beim Schiff).
+   ⚠️⚠️ Das Solardeck liefert BEWUSST etwas weniger, als das Fahren zieht
+   (1,0 gegen 1,2 + 0,15): Sonst wäre die Batterie im Sonnenlicht bedeutungslos
+   – so gemessen im ersten Wurf mit 1,6 ⚡/s, da stand der Balken nach einer
+   halben Stunde Fahrt immer noch auf 400. Jetzt gilt: Am Tag reicht eine
+   Ladung für rund 19 Minuten Fahrt und lädt im Stehen mit 0,85 ⚡/s wieder auf;
+   auf der NACHTSEITE sind nach gut 5 Minuten Schluss und man muss auf die
+   Sonne warten (Zeitraffer). Genau das ist die Lektion: Ein Solarfahrzeug
+   plant seinen Tag um das Licht herum. */
+const ROVER_DRIVE_W = 1.2, ROVER_IDLE_W = 0.15, ROVER_LAMP_W = 0.30, ROVER_SOLAR = 1.0;
+/* Bodenproben: Wie weit muss zwischen zwei Proben gefahren werden, und wie
+   viele gibt es je Welt? ⚠️ Die Fahrstrecke ist der Kern – ohne sie stünde der
+   Rover neben dem Lander und drückte dreimal [B]. 250 Einheiten ≈ 90 m ≈ zwei
+   Minuten Fahrt. */
+const ROVER_SAMPLE_DIST = 250, ROVER_SAMPLES = 3;
 /* Flammengraben: welche Rampen einen haben und wo seine Mündungen liegen
    (Rampen-Mesh-Koordinaten, ±X = Ost/West). ⚠️ EINE Quelle für Mesh
    (`buildPad`) und Rauch (`Flight.frame`) – laufen die auseinander, quillt der
@@ -4641,6 +4776,102 @@ const EVA_O2_WARN = [
   [60,  "🫁 Noch 1 Minute Sauerstoff! Zurück zum Schiff, [V] zum Einsteigen."],
   [30,  "🫁 NUR NOCH 30 SEKUNDEN SAUERSTOFF!"]
 ];
+/* ================================================================
+   🛻 Der Rover »Krabbe« als Mesh
+   ----------------------------------------------------------------
+   Ursprung = Fahrzeugmitte auf RADHÖHE, Fahrtrichtung = +Z (dieselbe
+   Konvention wie bei `buildAstronaut`, damit `makeBasis` in frame() für beide
+   gleich funktioniert). Damit ist der Rover ein KIND-taugliches Objekt: einmal
+   gebaut für den Stapel (dort hochkant gedreht) und einmal für die Fahrt.
+   Vorbild ist Curiosity: flache Wanne, sechs große Räder an Schwingen, links
+   der Mastkopf mit den Kameras, rechts hinten der Instrumentenkasten, vorn der
+   Bohrarm. ⚠️ Die Räder heißen `wheel` – frame() dreht sie nach Fahrtstrecke;
+   die Scheinwerferlinsen heißen `roverLens` (wie `lampLens` am Schiff).
+   `stowed` = eingeklappt für den Transport im Stapel (Mast und Bohrarm angelegt). */
+function buildRoverMesh(stowed){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.9, 7.4),
+    new THREE.MeshStandardMaterial({color:0xd8dbe2, roughness:.55, metalness:.25}));
+  body.position.y = 1.5; g.add(body);
+  // Solardeck: leicht angeschrägte Platte über der Wanne (lädt die Batterie)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.22, 6.2), MAT.panel);
+  deck.position.set(0, 2.55, -0.3); deck.rotation.x = 0.05; g.add(deck);
+  // Goldfolie an der Wanne (Thermoschutz) – dasselbe Motiv wie bei den Sonden
+  const foil = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.7, 7.5), MAT.gold);
+  foil.position.y = 0.85; g.add(foil);
+  /* Fahrwerk: drei Radpaare an Schwingen (Rocker-Bogie). ⚠️ Die Räder liegen
+     AUSSERHALB der Wanne (x = ±3,2) – ein Rover mit schmaler Spur kippt optisch
+     sofort um, und genau die breite Spur macht die Silhouette aus. */
+  const wheelMat = new THREE.MeshStandardMaterial({color:0x4a4f5c, roughness:.85});
+  for(const sx of [-1,1]) for(const z of [2.6, 0, -2.6]){
+    /* ⚠️ Jedes Rad ist eine GRUPPE mit dem Reifen und seinen Profilstegen als
+       Kindern: frame() dreht nur die Gruppe (`rotation.x` = Achse quer zur
+       Fahrt), und die Stege drehen sich mit. Als Geschwister im Rover hätten
+       sie beim Drehen ihren eigenen Versatz verloren und wären alle
+       deckungsgleich stehen geblieben – die Drehung wäre unsichtbar. */
+    const w = new THREE.Group();
+    w.position.set(sx*3.2, 1.25, z);
+    w.name = "wheel"; g.add(w);
+    const tyre = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.85, 14), wheelMat);
+    tyre.geometry.rotateZ(Math.PI/2);       // Achse quer zur Fahrtrichtung
+    w.add(tyre);
+    for(let k=0;k<4;k++){                   // Profilstege: erst sie zeigen die Drehung
+      const gr = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 2.58), MAT.dark);
+      gr.rotation.x = k*Math.PI/4; w.add(gr);
+    }
+    // Schwinge zur Wanne
+    const rock = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 3.2), MAT.gray);
+    rock.position.set(sx*2.9, 1.7, z*0.5); g.add(rock);
+  }
+  /* Mastkopf: die »Augen« des Rovers – das, woran man einen Rover auf jedem
+     Foto erkennt. Mast und Bohrarm hängen an eigenen DREHPUNKTEN, weil sie für
+     den Transport eingeklappt werden (`stowed`): Curiosity fliegt gefaltet in
+     seiner Hülle und richtet sich erst am Boden auf. Ohne das Einklappen ragte
+     der 6 Einheiten hohe Mast im hochkant verstauten Zustand weit über den
+     Ø-9-Umriss des Bauteils hinaus. */
+  const mastG = new THREE.Group();
+  mastG.position.set(-1.5, 2.5, 1.9); g.add(mastG);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 3.4, 8), MAT.gray);
+  mast.position.y = 1.7; mastG.add(mast);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.9, 0.8), MAT.dark);
+  head.position.y = 3.5; mastG.add(head);
+  for(const sx of [-0.55, 0.55]){
+    const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.14, 10),
+      new THREE.MeshBasicMaterial({color:0x2a6ed8}));
+    eye.geometry.rotateX(Math.PI/2);
+    eye.position.set(sx, 3.5, 0.42); mastG.add(eye);
+  }
+  // Rundstrahlantenne + Instrumentenkasten hinten
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.6, 6), MAT.gray);
+  ant.position.set(1.9, 3.9, -2.4); g.add(ant);
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.0, 1.6), MAT.gold);
+  box.position.set(1.6, 3.1, -2.4); g.add(box);
+  /* Bohrarm vorn: DAS Werkzeug für die Bodenproben [B]. Ausgefahren zeigt er
+     schräg nach unten vor die Vorderräder – dorthin, wo der Rover gleich
+     hinfährt. */
+  const armG = new THREE.Group();
+  armG.position.set(0.9, 2.0, 3.2); g.add(armG);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 3.0), MAT.gray);
+  arm.position.z = 1.4; armG.add(arm);
+  const drill = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.14, 1.2, 8), MAT.dark);
+  drill.position.set(0, -0.35, 2.9); drill.rotation.x = 0.9; armG.add(drill);
+  armG.rotation.x = -0.5;
+  if(stowed){ mastG.rotation.x = -1.45; armG.rotation.x = 1.45; }
+  /* Zwei Scheinwerfer vorn ([⇧L]). Wie an der Rampe und am Scheinwerferring
+     gilt: KEIN additiver Lichtkegel – man sieht die beleuchtete Fläche und die
+     glühende Linse, nie den Strahl. Das echte Licht hängt `Flight.deployRover`
+     als SpotLights daran. */
+  for(const sx of [-1.5, 1.5]){
+    const hous = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.48, 0.5, 10), MAT.dark);
+    hous.geometry.rotateX(Math.PI/2);
+    hous.position.set(sx, 2.2, 3.7); g.add(hous);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.12, 12),
+      new THREE.MeshBasicMaterial({color:0x5a6274}));
+    lens.geometry.rotateX(Math.PI/2);
+    lens.position.set(sx, 2.2, 3.98); lens.name = "roverLens"; g.add(lens);
+  }
+  return g;
+}
 /* Ein Bauteil als 3D-Gruppe; Ursprung = Unterkante, +Y = oben */
 function buildPartMesh(id, attach){   // attach = {r,h} des Wirtsteils bei Radialteilen
   const p = PARTS[id], g = new THREE.Group();
@@ -4733,6 +4964,28 @@ function buildPartMesh(id, attach){   // attach = {r,h} des Wirtsteils bei Radia
       const rod = cylinder(0.13,0.13,h*0.45,MAT.gray,6);
       rod.position.set(r*0.55, h*0.75, 0); rod.rotation.z = -0.4; g.add(rod);
       wing(-1, p.w*0.85); wing(1, p.w*0.85);
+    } else if(id==="satNav"){
+      /* »Peilsender«: Der Navi-Satellit ist unter allen der einzige, der sein
+         Signal NACH UNTEN schickt – deshalb sitzt die große Sendeantenne als
+         flaches Strahler-Feld an der Unterseite (bei den echten GPS-Blöcken
+         genauso, ein Teppich aus zwölf Helixstrahlern). Oben stattdessen die
+         Atomuhr im weißen Thermokasten mit Goldfolie: Ein Navi-Signal ist
+         nichts als eine sehr genaue Uhrzeit. */
+      add(new THREE.Mesh(new THREE.BoxGeometry(p.w*0.62,h*0.62,p.w*0.62), MAT.white), h*0.5);
+      add(new THREE.Mesh(new THREE.BoxGeometry(p.w*0.64,h*0.14,p.w*0.64), MAT.gold), h*0.72);
+      // Strahler-Feld nach unten: Platte + Helix-Töpfe
+      add(new THREE.Mesh(new THREE.BoxGeometry(p.w*0.78,h*0.10,p.w*0.78), MAT.dark), h*0.14);
+      for(let ix=-1;ix<=1;ix++) for(let iz=-1;iz<=1;iz++){
+        const horn = cylinder(r*0.13, r*0.16, h*0.16, MAT.gray, 8);
+        horn.position.set(ix*p.w*0.24, h*0.03, iz*p.w*0.24); g.add(horn);
+      }
+      // Kreuz-Dipol obendrauf (der Zeitzeichen-Sender)
+      for(const ang of [0, Math.PI/2]){
+        const rod = cylinder(0.1,0.1,p.w*0.7,MAT.gray,6);
+        rod.rotation.z = Math.PI/2; rod.rotation.y = ang;
+        rod.position.y = h*0.92; g.add(rod);
+      }
+      wing(-1, p.w*0.95); wing(1, p.w*0.95);
     } else if(id==="satW"){
       // Wettersatellit: weißer Kasten, blaue Sensorleiste, Wetterschüssel oben
       add(new THREE.Mesh(new THREE.BoxGeometry(p.w*0.62,h*0.72,p.w*0.62), MAT.white), h*0.4);
@@ -5130,12 +5383,60 @@ function buildPartMesh(id, attach){   // attach = {r,h} des Wirtsteils bei Radia
       led.position.set(p.w*0.3, h*0.62, p.w*0.34); g.add(led);
       break;}
     case "antenna":{
-      add(cylinder(0.12,0.18,h,MAT.gray,6), h/2);
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(r*0.18,8,8), MAT.orange);
-      ball.position.y = h; g.add(ball);
-      const dish = new THREE.Mesh(new THREE.SphereGeometry(r*0.45,10,6,0,Math.PI*2,0,Math.PI/2.4),
-        new THREE.MeshStandardMaterial({color:0xd6dbe6, side:THREE.DoubleSide}));
-      dish.position.y = h*0.45; dish.rotation.x = Math.PI*0.55; g.add(dish);
+      /* Funkmanschette im Rumpf-Weiß (wie RCS-Ring und Scheinwerferring), damit
+         der Stapel durchläuft – den Kontrast tragen die vier seitlich
+         ausgeklappten Richtantennen. Jede besteht aus Ausleger, Schüssel und
+         Erreger-Töpfchen im Brennpunkt; dazwischen zwei kurze Stabantennen für
+         den Nahbereich.
+         ⚠️ Die Schüsseln müssen NACH AUSSEN zeigen, nicht nach oben: Eine
+         Antenne, die in den eigenen Stapel funkt, sieht sofort falsch aus.
+         `lookAt` ist dafür einfacher als drei Euler-Winkel in der richtigen
+         Reihenfolge (dasselbe Muster wie beim Scheinwerferring). */
+      add(cylinder(r*1.02, r*1.02, h, MAT.white), h/2);
+      add(cylinder(r*1.04, r*1.04, h*0.34, MAT.gold), h/2);
+      const dishMat = new THREE.MeshStandardMaterial({color:0xe4e9f2, roughness:.35,
+        side:THREE.DoubleSide});
+      for(let k=0;k<4;k++){
+        const a = k*Math.PI/2 + Math.PI/4;
+        const cx = Math.cos(a), cz = Math.sin(a);
+        const arm = new THREE.Group();
+        arm.position.set(cx*r*1.02, h/2, cz*r*1.02);
+        arm.lookAt(arm.position.clone().add(V3(cx, 0.22, cz)));   // schräg nach außen/oben
+        const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.16,1.5,6), MAT.gray);
+        boom.geometry.rotateX(Math.PI/2); boom.position.z = 0.75; arm.add(boom);
+        const dish = new THREE.Mesh(
+          new THREE.SphereGeometry(1.5, 12, 6, 0, Math.PI*2, 0, Math.PI/2.5), dishMat);
+        dish.geometry.rotateX(Math.PI/2);      // Öffnung nach +Z = nach außen
+        dish.position.z = 1.5; arm.add(dish);
+        const feed = new THREE.Mesh(new THREE.SphereGeometry(0.24,8,8), MAT.orange);
+        feed.position.z = 2.35; arm.add(feed);
+        g.add(arm);
+      }
+      for(const side of [-1,1]){        // zwei Stabantennen für den Nahbereich
+        const rod = cylinder(0.1,0.1,3.2,MAT.gray,6);
+        rod.position.set(side*r*0.95, h*0.5, 0);
+        rod.rotation.z = side*0.55; g.add(rod);
+      }
+      break;}
+    case "rover":{
+      /* HOCHKANT verstaut: Der Rover steht auf seinem Heck, die Fahrtrichtung
+         (+Z) zeigt nach oben. Rotation um X um +90° bildet (x,y,z) auf
+         (x,−z,y) ab – dadurch wird aus der Fahrzeuglänge die Bauteilhöhe, und
+         Mast wie Bohrarm liegen eingeklappt an (s. buildRoverMesh(stowed)).
+         Darunter ein flacher Adapterring, damit er bündig auf dem Sondenbus
+         »Teller« (ebenfalls Ø 9) sitzt und nicht in der Luft schwebt. */
+      add(cylinder(r*0.96, r*0.96, h*0.10, MAT.gray), h*0.05);
+      const rv = buildRoverMesh(true);
+      rv.rotation.x = Math.PI/2;
+      // Räder (im Objektraum bei z ≈ ±2,6) liegen jetzt oben/unten – der Fuß
+      // des Pakets ist damit z = −3,9; um h*0,10 anheben, dann sitzt es auf.
+      rv.position.y = h*0.10 + 3.9;
+      // Spanngurte: Ohne sie sieht ein aufgesetzter Rover aus wie hingestellt
+      for(const yy of [h*0.32, h*0.68]){
+        const belt = new THREE.Mesh(new THREE.TorusGeometry(r*0.86, 0.18, 6, 18), MAT.dark);
+        belt.rotation.x = Math.PI/2; belt.position.y = yy; g.add(belt);
+      }
+      g.add(rv);
       break;}
     case "fairing":
       add(cylinder(r,r,h,MAT.orange), h/2);
@@ -5379,7 +5680,7 @@ function buildRocketGroup(stack, fairingIntact, splitFairing){
       addP(mesh);
       continue;
     }
-    if(satInStarship(stack, id)) continue;   // reist unsichtbar im Starship-Frachtraum
+    if(cargoInStarship(stack, id)) continue;   // reist unsichtbar im Starship-Frachtraum
     const mesh = buildPartMesh(id);
     mesh.position.y = y;
     // Triebwerke in Oberstufen (Stufentrenner darunter) zünden noch nicht –
@@ -8462,7 +8763,7 @@ const CFD = {
     const vis = [];
     for(let i=0;i<stack.length;i++){
       const id = stack[i], p = PARTS[id];
-      if(isRadial(id) || satInStarship(stack, id)) continue;
+      if(isRadial(id) || cargoInStarship(stack, id)) continue;
       vis.push({id, type:p.type, r:p.w/2, h:p.h, idx:i});
     }
     // Stufenadapter: die Röhre ragt (shroudH − eigene Höhe) nach OBEN. Alles,
@@ -10250,6 +10551,21 @@ const VAB = {
     const ship = stack.find(id=>PARTS[id].type==="starship");
     if(!ship) return null;
     const cap = PARTS[ship].bay || 0;
+    /* ⚠️⚠️ Der ROVER belegt den Frachtraum ALLEIN (Wunsch Simon: »sonst im
+       Starship, das dann voll ist«). Er ist nicht bloß schwer, er ist sperrig:
+       Zum Aussetzen braucht er eine Rampe und Platz zum Ausklappen des
+       Fahrwerks – neben ihm passt kein Satellit mehr in die Luke. Deshalb hier
+       eine eigene Regel statt bloßer Massenrechnung. */
+    const rover = stack.find(id=>PARTS[id].type==="rover");
+    if(rover){
+      if(!cap) return "Das "+PARTS[ship].name+" hat KEINEN Frachtraum – wo bei anderen die "+
+        "Nutzlast sitzt, sind bei ihm die Tanks. 🛢️\n\nFür den Rover das normale Starship nehmen.";
+      if(stack.some(id=>PARTS[id].type==="sat"))
+        return "Der Rover »Krabbe« füllt den Frachtraum vom "+PARTS[ship].name+" KOMPLETT aus. 🛻\n\n"+
+          "Er braucht die Rampe und Platz zum Ausklappen – daneben passt kein Satellit mehr "+
+          "durch die Luke.\n\nEntweder Rover ODER Satelliten mitnehmen.";
+      return null;
+    }
     const load = stack.filter(id=>PARTS[id].type==="sat")
                       .reduce((a,id)=>a+PARTS[id].mass, 0);
     if(load <= cap) return null;
@@ -10353,22 +10669,30 @@ const VAB = {
       const div = document.createElement("div");
       div.style.cssText = "display:flex;align-items:center;gap:10px;padding:9px 10px;margin:5px 0;"+
         "background:rgba(255,255,255,.04);border:1px solid #2a3a64;border-radius:8px;";
+      // 🛻 Ein Rover liegt auf keiner Bahn – bei ihm zählt die Batterie
+      const where = d.kind==="rover"
+        ? "steht auf "+(b?b.name:d.body)+
+          (d.charge!==undefined ? " · 🔋 "+Math.round(d.charge)+" ⚡" : "")
+        : (d.alt/1000).toFixed(0)+"-km-Bahn um "+(b?b.name:d.body);
       div.innerHTML = `<div style="flex:1;min-width:0;"><b>${ASSET_ICON[d.kind]||"🛰"} ${d.name||"Objekt"}</b><br>
-        <small style="color:var(--muted)">${(d.alt/1000).toFixed(0)}-km-Bahn um ${b?b.name:d.body}
-        ${st.length?" · "+st.length+(st.length===1?" Teil":" Teile"):""}${tank}
+        <small style="color:var(--muted)">${where}
+        ${st.length&&d.kind!=="rover"?" · "+st.length+(st.length===1?" Teil":" Teile"):""}${tank}
         ${extra.length?'<br>'+extra.join(" · "):""}
         ${why?'<br><span style="color:var(--muted)">🔒 '+why+'</span>':
           (dry?'<br><span style="color:var(--orange)">⛽ Tank leer – ohne Betankung im All kommt es nicht mehr von der Stelle.</span>':"")}
         </small></div>`;
       const fly = document.createElement("button");
-      fly.className = "btn orange"; fly.textContent = "🚀 Weiterfliegen";
+      fly.className = "btn orange";
+      fly.textContent = d.kind==="rover" ? "🛻 Weiterfahren" : "🚀 Weiterfliegen";
       if(why){ fly.disabled = true; fly.style.opacity = .45; fly.title = why; }
       else fly.onclick = ()=>{
-        if(!confirm("»"+(d.name||"Objekt")+"« übernehmen und von seiner Bahn aus weiterfliegen?\n\n"+
-          "Der Start kostet nichts – das Objekt ist längst bezahlt und längst da oben.\n"+
+        if(!confirm("»"+(d.name||"Objekt")+"« übernehmen und "+
+          (d.kind==="rover" ? "dort weiterfahren, wo du ihn abgestellt hast?"
+                            : "von seiner Bahn aus weiterfliegen?")+"\n\n"+
+          "Der Start kostet nichts – das Objekt ist längst bezahlt und längst da draußen.\n"+
           "Deine Rakete in der Montagehalle bleibt so, wie sie ist.")) return;
         document.getElementById("hangarModal").style.display = "none";
-        Flight.startFromAsset(d);
+        if(d.kind==="rover") Flight.startFromRover(d); else Flight.startFromAsset(d);
         UI.show("flight");
         showHint("flight3d");
       };
@@ -12046,7 +12370,12 @@ const Flight = {
          erreichbar. */
       if(e.code==="Period" || e.key==="."){ if(e.shiftKey) this.warpToEvent(); else this.warpUp(); }
       else if(e.code==="Comma" || e.key===",") this.warpDown();
-      if(e.key==="v"||e.key==="V") this.toggleEVA();
+      /* [V] Außeneinsatz · [⇧V] zwischen Schiff und ROVER umschalten – dieselbe
+         Doppelbelegung wie [F] (Fairing ↔ Flagge) und [L] (Docken ↔ Licht).
+         Beides ist »aussteigen«, nur einmal zu Fuß und einmal auf Rädern. */
+      if(e.key==="v"||e.key==="V"){
+        if(e.shiftKey) this.toggleRoverControl(); else this.toggleEVA();
+      }
       if(e.key==="c"||e.key==="C") this.toggleBellyflop();
       if(e.key==="y"||e.key==="Y") this.toggleLegs();
       /* [L] docken · [⇧L] Licht: am Schiff der Scheinwerferring, beim
@@ -12825,6 +13154,13 @@ const Flight = {
     this.stagedOnce = false;
     this.chuteTorn = false;
     if(this.eva){ this.world.remove(this.eva.mesh); this.eva = null; }
+    /* 🛻 Rover: gehört zum FLUG. Was am Ende eines Fluges auf einer fremden
+       Welt zurückbleibt, landet als Objekt im Spielstand (s.
+       settleCrewAndAssets) und wird beim nächsten Mal aus `Game.assets` neu
+       aufgebaut – nicht aus diesen Feldern hier. */
+    if(this.rover) this.world.remove(this.rover.mesh);
+    this.rover = null; this.roverActive = false; this.roverSolo = false;
+    this.roverBodies = []; this._roverSamples = []; this._trackD = 0;
     /* Aufgestellte Flaggen: alte Meshes weg, dann alles aus dem Spielstand neu
        aufbauen. Sie stehen bei JEDEM Flug wieder da – das ist der ganze Witz
        am »Erobern«. Sandbox/Tutorial haben eine eigene, leere Liste. */
@@ -13350,6 +13686,8 @@ const Flight = {
   },
   toggleLamps(){
     if(this.eva){ this.toggleHeadlamp(); return; }   // draußen zählt die Stirnlampe
+    // …und am Steuer des Rovers dessen Scheinwerfer (er hat eine eigene Batterie)
+    if(this.roverActive && this.rover){ this.toggleRoverLamps(); return; }
     if(!this.v || this.crashed || this.ended) return;
     if(!this.hasLamps()){
       this.showMsg("Kein Scheinwerferring an Bord! 💡 (Bauteil »Nachtschicht«, Rubrik ⚡ Elektrik)",3);
@@ -13933,6 +14271,248 @@ const Flight = {
     this.world.add(mesh);
     applyEnv(mesh, this.envTex, 1);
     this.flagObjs.push({b, dir:dir.clone(), mesh});
+  },
+  /* ================================================================
+     🛻 ROVER »Krabbe«  –  absetzen, fahren, Proben nehmen
+     ----------------------------------------------------------------
+     Gebaut nach demselben Muster wie der Außeneinsatz (`this.eva`): ein
+     eigenes Objekt mit Position, Geschwindigkeit und Mesh, das NEBEN dem
+     Schiff existiert und von `stepRover` bewegt wird. Umgeschaltet wird mit
+     [⇧V] – wer den Rover steuert, steuert das Schiff nicht, und umgekehrt.
+     ⚠️⚠️ Wie bei der EVA MUSS `stepRover` an ZWEI Stellen laufen: einmal im
+     normalen Ablauf und einmal im `landed`-Zweig von step(), der vorzeitig
+     zurückkehrt. Sonst bliebe der Rover im Inertialraum stehen, während der
+     Mond unter ihm wegfliegt (bei der EVA gemessen: 312 km in 2 Sekunden).
+     ================================================================ */
+  /* Darf hier ein Rover abgesetzt werden? Liefert "" (ja) oder den Grund. */
+  roverTargetOk(){
+    if(!this.landed || this.crashed) return "Ein Rover wird auf dem BODEN abgesetzt – "+
+      "erst landen, dann [N]. (Im Vakuum hat er nichts, worauf er fahren könnte.)";
+    const b = this.landedBody || this.body();
+    if(b === LEIBNIZ) return "Auf Leibniz gibt es Straßen – der Rover ist für FREMDE Welten "+
+      "gebaut. Nimm ihn zu Monti, Minzi oder noch weiter hinaus!";
+    if(b.kind === "gas") return "Ein Gasriese hat keine Oberfläche – hier kann nichts fahren.";
+    return "";
+  },
+  deployRover(){
+    if(this.rover){ this.showMsg("🛻 Es ist schon ein Rover unterwegs – mit [⇧V] umschalten.",3); return; }
+    const why = this.roverTargetOk();
+    if(why){ this.showMsg("🛻 "+why, 5); return; }
+    const b = this.landedBody || this.body();
+    const idx = this.v.stack.indexOf("rover");
+    const seg = this.v.segs.find(s=>s.parts.includes("rover"));
+    if(idx<0 || !seg){ this.showMsg("Kein Rover an Bord! 🛻",2); return; }
+    // Bauteil aus Stapel UND Segment nehmen (wie beim Aussetzen eines Satelliten)
+    seg.dry -= PARTS["rover"].mass;
+    seg.parts.splice(seg.parts.indexOf("rover"),1);
+    this.v.stack.splice(idx,1);
+    this.rebuildRocket();
+    /* ⚠️ Das Schiff wird beim Absetzen KÜRZER – seine Mitte muss also
+       nachsacken, sonst schwebt es um die halbe Rover-Höhe über dem Boden
+       (gemessen 5 Einheiten). `landedRel` ist die körperfeste Standposition
+       und die EINE Quelle, aus der der landed-Zweig von step() pos berechnet;
+       die Formel ist dieselbe wie in checkContact. */
+    if(this.landed && this.landedBody && this.landedRel){
+      const clear = this.legsOut ? this.legClearance() : 0;
+      this.landedRel.setLength(this.landedBody.R + this.height()/2 + clear);
+      this.pos.copy(this.bodyCenter(this.landedBody)).add(this.landedRel);
+    }
+    const mesh = buildRoverMesh(false);
+    const wheels = [];
+    let lens = null;
+    mesh.traverse(o=>{ if(o.name==="wheel") wheels.push(o);
+                       else if(o.name==="roverLens") lens = o; });
+    /* Scheinwerfer wie am Schiff: echte SpotLights, kein additiver Kegel (s.
+       »Nacht« in buildPad). ⚠️ Der Blickpunkt liegt TIEF und NAH vor den
+       Rädern – ein waagerechter Strahl trifft den Boden nur streifend und
+       erzeugt gar keinen Lichtfleck (dieselbe Falle wie bei der Stirnlampe). */
+    const lamp = new THREE.SpotLight(0xfff3d8, 3.2, 90, 0.6, 0.6, 1);
+    lamp.position.set(0, 2.2, 3.9);
+    lamp.target.position.set(0, -1.2, 22);
+    lamp.visible = false;
+    mesh.add(lamp); mesh.add(lamp.target);
+    this.world.add(mesh);
+    applyEnv(mesh, this.envTex, 1);
+    // Seitlich neben dem Schiff absetzen (wie die EVA-Figur), damit er nicht
+    // zwischen den Landebeinen steht
+    const c = this.bodyCenter(b);
+    const up = this.pos.clone().sub(c).normalize();
+    const side = V3(1,0,0).applyQuaternion(this.q);
+    const wMax = Math.max(...this.v.stack.map(id=>PARTS[id].w), 10);
+    const start = c.clone().addScaledVector(up, b.R + ROVER_CLEAR)
+                   .addScaledVector(side, wMax/2 + 14);
+    // Blickrichtung: vom Schiff weg – so fährt [W] gleich in die freie Fläche
+    const face = side.clone().addScaledVector(up, -side.dot(up)).normalize();
+    this.rover = {pos:start, vel:bodyVel(b, this.t).clone(), mesh, wheels, lamp, lens,
+                  body:b, face, sp:0, spin:0, dist:0, sampleD:ROVER_SAMPLE_DIST,
+                  charge:PARTS["rover"].charge, maxCharge:PARTS["rover"].charge,
+                  lamps:false, dead:false};
+    this.roverActive = true;
+    this.camDist = 34;
+    this.showMsg("🛻 Rover »Krabbe« steht auf "+b.name+"! Fahren: <b>W/S</b> vor/zurück, "+
+      "<b>A/D</b> lenken · <b>[B]</b> Bodenprobe · <b>[⇧L]</b> Scheinwerfer · "+
+      "<b>[⇧V]</b> zurück zum Schiff", 9);
+  },
+  /* [⇧V] – zwischen Schiff und Rover umschalten. */
+  toggleRoverControl(){
+    if(this.crashed || this.ended) return;
+    if(!this.rover){
+      this.showMsg("🛻 Kein Rover unterwegs. Auf einer fremden Welt landen und mit [N] absetzen!",3);
+      return;
+    }
+    if(this.eva){ this.showMsg("Erst mit [V] wieder einsteigen – dann den Rover übernehmen.",3); return; }
+    this.roverActive = !this.roverActive;
+    if(this.roverActive){
+      this.warpI = Math.min(this.warpI, 1);
+      this.camDist = 34;
+      this.showMsg("🛻 Steuerung: ROVER. Fahren W/S · lenken A/D · [B] Bodenprobe · "+
+        "[⇧L] Licht · [⇧V] zurück zum Schiff",6);
+    } else {
+      this.camDist = Math.max(35, this.height()*2.2);
+      /* ⚠️ Bei einem aus dem Hangar übernommenen Rover ist das »Schiff« nur die
+         Landeplattform ohne Triebwerk (s. startFromRover) – das gehört gesagt,
+         sonst sucht man dort einen Startknopf. */
+      this.showMsg(this.roverSolo
+        ? "🅿️ Steuerung: LANDEPLATTFORM. Sie hat kein Triebwerk und bleibt, wo sie ist – "+
+          "mit [⇧V] zurück an den Rover."
+        : "🚀 Steuerung: SCHIFF. Der Rover wartet, wo er steht ([⇧V] zurück).",4);
+    }
+  },
+  /* Scheinwerfer des Rovers ([⇧L], solange man ihn steuert) */
+  toggleRoverLamps(){
+    const rv = this.rover;
+    if(!rv) return;
+    if(!rv.lamps && rv.charge <= 0){ this.showMsg("🪫 Die Rover-Batterie ist leer!",3); return; }
+    rv.lamps = !rv.lamps;
+    rv.lamp.visible = rv.lamps;
+    if(rv.lens && rv.lens.material)
+      rv.lens.material.color.setHex(rv.lamps ? 0xfff4d6 : 0x5a6274);
+    this.showMsg(rv.lamps ? "🛻💡 Rover-Scheinwerfer AN ("+ROVER_LAMP_W+" ⚡/s)"
+                          : "🛻 Rover-Scheinwerfer aus.",2);
+  },
+  /* 🪨 BODENPROBE [B] – das, was das Materiallabor »Curie« nicht kann.
+     ⚠️⚠️ Jede Probe verlangt ein gutes Stück FAHRSTRECKE seit der letzten
+     (`ROVER_SAMPLE_DIST`). Ohne diese Bedingung stünde der Rover neben dem
+     Lander und man drückte dreimal [B] – dann wäre der Rover ein Knopf, kein
+     Fahrzeug. Gezählt wird die Strecke in `stepRover`. */
+  roverSample(){
+    const rv = this.rover;
+    if(!rv) return;
+    if(rv.charge < 20){ this.showMsg("🪫 Zu wenig Strom für den Bohrer (20 ⚡ nötig)!",3); return; }
+    const key = bodyKey(rv.body);
+    const done = Game.sandbox ? (this._roverSamples||[]) : (Game.roverSamples||[]);
+    const have = done.filter(x=>x.split("-")[0]===key).length;
+    if(have >= ROVER_SAMPLES){
+      this.showMsg("🪨 Von "+rv.body.name+" liegen schon alle "+ROVER_SAMPLES+
+        " Bodenproben im Labor – hier ist nichts Neues mehr zu holen.",4);
+      return;
+    }
+    if(rv.sampleD < ROVER_SAMPLE_DIST){
+      this.showMsg("🪨 Hier hast du gerade erst gebohrt! Fahr ein Stück weiter – "+
+        "noch "+Math.ceil((ROVER_SAMPLE_DIST-rv.sampleD)*0.37)+" m bis zur nächsten Probe. "+
+        "(Zwei Löcher nebeneinander liefern dieselbe Antwort.)", 5);
+      return;
+    }
+    rv.charge -= 20;
+    rv.sampleD = 0;
+    const id = key+"-"+(have+1);
+    if(Game.sandbox) (this._roverSamples = this._roverSamples||[]).push(id);
+    else { (Game.roverSamples = Game.roverSamples||[]).push(id); }
+    /* Wissenschaft: eine Bodenprobe ist mehr wert als eine Messung aus dem
+       Orbit, aber der erste Griff in den Staub bringt am meisten – danach
+       bestätigt man nur noch. Wissenschaftler*innen an Bord helfen wie beim
+       Materiallabor. */
+    const base = Math.round((rv.body.R > 400000 ? 55 : 40) * (1 - 0.25*have));
+    const sci = Math.round(base * (1 + 0.10*this.crewLvl("sci")) *
+                           (stationHasMod("modLab") ? 1.5 : 1));
+    this.roverBodies = this.roverBodies || [];
+    if(!this.roverBodies.includes(key)) this.roverBodies.push(key);
+    if(!Game.sandbox){ Game.science += sci; autoSave(); }
+    this.showMsg("🪨 BODENPROBE "+(have+1)+"/"+ROVER_SAMPLES+" von "+rv.body.name+
+      " im Bohrer! +"+sci+" 🧪"+(Game.sandbox?" (im Training zählt sie nicht)":"")+
+      " – der Bohrer holt sich Gestein aus 5 cm Tiefe, unter der verwitterten Kruste.", 6);
+    this.checkMissions();
+  },
+  /* Rover fahren. Aufbau wie der Boden-Zweig von stepEVA: Die Geschwindigkeit
+     wird DIREKT gesetzt (kein Kraftmodell – ohne Haftreibung schlittert ein
+     Fahrzeug bei 1,6 m/s² über den halben Mond), der radiale Anteil bleibt der
+     Schwerkraft überlassen. Gelenkt wird das Fahrzeug selbst (A/D drehen
+     `face`), nicht die Kamera – ein Rover ist ein Fahrzeug, kein Schwebeobjekt. */
+  stepRover(dt, warp){
+    const rv = this.rover;
+    if(!rv) return;
+    const b = rv.body, c = this.bodyCenter(b);
+    const up = rv.pos.clone().sub(c).normalize();
+    const bv = bodyVel(b, this.t);
+    const k = this.keys, live = warp <= 2 && this.roverActive && !this.paused;
+    // Strombilanz: Solardeck lädt nur im Sonnenlicht (dieselbe Prüfung wie am Schiff)
+    const gen = ROVER_SOLAR * this.sunlit();
+    let use = ROVER_IDLE_W + (rv.lamps ? ROVER_LAMP_W : 0);
+    let drive = 0, turn = 0;
+    if(live && rv.charge > 0){
+      if(k["w"]) drive += 1;
+      if(k["s"]) drive -= 0.5;          // rückwärts halb so schnell
+      if(k["a"]) turn += 1;
+      if(k["d"]) turn -= 1;
+    }
+    if(drive) use += ROVER_DRIVE_W;
+    rv.charge = Math.max(0, Math.min(rv.maxCharge, rv.charge + (gen-use)*dt));
+    if(rv.charge <= 0 && !rv.dead){
+      rv.dead = true; drive = 0; turn = 0;
+      if(rv.lamps){ rv.lamps = false; rv.lamp.visible = false;
+        if(rv.lens && rv.lens.material) rv.lens.material.color.setHex(0x5a6274); }
+      this.showMsg("🪫 Die Rover-Batterie ist LEER! Er steht still, bis das Solardeck "+
+        "wieder in der Sonne lädt – auf der Nachtseite heißt das: warten (Zeitraffer [.]).", 6);
+    } else if(rv.charge > 5) rv.dead = false;
+    // Lenken: `face` in der Tangentialebene drehen
+    if(turn) rv.face.applyAxisAngle(up, turn*ROVER_TURN*dt);
+    rv.face.addScaledVector(up, -rv.face.dot(up));
+    if(rv.face.lengthSq() < 1e-9) rv.face.copy(V3(1,0,0).cross(up));
+    rv.face.normalize();
+    const want = drive ? rv.face.clone().multiplyScalar(drive*ROVER_SPEED) : V3(0,0,0);
+    rv.sp = want.length();
+    // Radialanteil (Fallen) behalten, Tangentialanteil setzen
+    const vr = rv.vel.clone().sub(bv);
+    const rad = vr.dot(up);
+    rv.vel.copy(bv).addScaledVector(up, rad).add(want);
+    rv.vel.addScaledVector(this.accel(rv.pos, this.t), dt);
+    rv.pos.addScaledVector(rv.vel, dt);
+    // Auf der Oberfläche halten (dieselbe Klemmung wie bei der EVA)
+    const rel = rv.pos.clone().sub(c), surf = b.R + ROVER_CLEAR;
+    if(rel.length() <= surf){
+      const u2 = rel.clone().normalize();
+      rv.pos.copy(c).addScaledVector(u2, surf);
+      const rd = rv.vel.clone().sub(bv).dot(u2);
+      if(rd < 0) rv.vel.addScaledVector(u2, -rd);
+    }
+    const step = rv.sp*dt;
+    rv.dist += step; rv.sampleD += step;
+    rv.spin += step/1.25;                // Radumdrehung (Radius 1,25)
+    // Spurrillen im Regolith: derselbe Ringpuffer wie die Fußspuren
+    if(!(b.atmoH > 0) && rv.sp > 0.2){
+      this._trackD = (this._trackD||0) + step;
+      if(this._trackD >= FOOT_STEP*2.2){ this._trackD = 0; this.addRoverTrack(b); }
+    }
+  },
+  /* Reifenspur: nutzt denselben InstancedMesh-Ringpuffer wie die Fußspuren –
+     ein zweiter wäre ein zweiter Draw-Call für dasselbe Bild. Der Abdruck ist
+     nur breiter (Spurweite des Rovers) und liegt doppelt, links und rechts. */
+  addRoverTrack(b){
+    this.ensureFootprints();
+    if(this.footBody !== b){ this.footBody = b; this.footN = 0; this.footMesh.count = 0; }
+    const rv = this.rover;
+    const up = rv.pos.clone().sub(this.bodyCenter(b)).normalize();
+    const face = rv.face.clone();
+    const side = new THREE.Vector3().crossVectors(face, up).normalize();
+    for(const sgn of [-1, 1]){
+      const pos = up.clone().multiplyScalar(b.R + 0.03).addScaledVector(side, sgn*1.2);
+      const m = new THREE.Matrix4().makeBasis(face, up, side).setPosition(pos);
+      m.scale(V3(2.2, 1, 2.2));
+      this.footMesh.setMatrixAt(this.footN % FOOT_MAX, m);
+      this.footN++;
+    }
+    this.footMesh.instanceMatrix.needsUpdate = true;
+    this.footMesh.count = Math.min(this.footN, FOOT_MAX);
   },
   /* Landebeine ein-/ausfahren [Y] – wie bei KSP. Gebaut und gestartet wird
      EINGEFAHREN: nur so passt ein Lander unter eine Nutzlastverkleidung, und
@@ -15460,13 +16040,29 @@ const Flight = {
     }
     for(const g of goals){
       const b = BODY_BY_NAME()[g.body] || LEIBNIZ;
-      const r = b.R + g.alt;
       const tilt = (g.incMin!==undefined ? g.incMin : 0)*Math.PI/180;
       const st = Math.sin(tilt), ct = Math.cos(tilt);
+      /* ⚠️⚠️ Der Ring darf keine KREISBAHN malen, wenn die Mission eine ELLIPSE
+         verlangt. Genau das war der »Steilpass«-Bug (Bug-Report Simon): Die
+         Molnija-Mission will Pe 70–250 km und Ap über 1500 km, gezeichnet wurde
+         aber ein Kreis auf 1500 km – also eine Bahn, deren Periapsis auf
+         Apoapsis-Höhe liegt. Wer den Ring traf, erfüllte die Mission NICHT, und
+         erst wer die Periapsis »ohne Grund« deutlich tiefer legte, bekam sie
+         (so gemeldet).
+         Trägt ein Ziel `peAlt`/`apAlt`, wird daraus eine echte Ellipse – mit dem
+         Körper in einem BRENNPUNKT, nicht in der Mitte. Genau das ist Keplers
+         1. Gesetz, und man sieht es dem Ring an: Der Planet sitzt sichtbar
+         außermittig. Parametrisiert über die exzentrische Anomalie E, Mittelpunkt
+         um c = (ra−rp)/2 vom Brennpunkt versetzt (Periapsis auf +x). */
+      const rp = b.R + (g.peAlt !== undefined ? g.peAlt : g.alt);
+      const ra = b.R + (g.apAlt !== undefined ? g.apAlt : g.alt);
+      const aSemi = (ra+rp)/2, cOff = (ra-rp)/2;
+      const bSemi = Math.sqrt(Math.max(0, aSemi*aSemi - cOff*cOff));
       const pts = [];
       for(let i=0;i<128;i++){
-        const aA = i/128*2*Math.PI;
-        pts.push(V3(r*Math.cos(aA), r*Math.sin(aA)*st, -r*Math.sin(aA)*ct));
+        const E = i/128*2*Math.PI;
+        const px = aSemi*Math.cos(E) - cOff, py = bSemi*Math.sin(E);
+        pts.push(V3(px, py*st, -py*ct));
       }
       const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
         new THREE.LineBasicMaterial({color:0x39c2ff, transparent:true, opacity:.95}));
@@ -15555,14 +16151,24 @@ const Flight = {
     this.showMsg("🏗 "+mod.icon+" "+mod.name+" EINGEBAUT! Bonus: "+mod.bonus,7);
   },
   /* ---------- Persistente Orbit-Objekte (Sats, Wracks mit Crew) ---------- */
+  /* ⚠️ Rover sind die einzigen Objekte, die NICHT auf einer Bahn liegen: Sie
+     stehen auf einer Oberfläche und wandern mit ihrem Körper um die Sonne.
+     Deshalb hier ein eigener Zweig statt einer zweiten Positionsfunktion –
+     Kartenmarker, Mesh-Positionierung und Abstandsprüfungen greifen so alle
+     auf dieselbe Quelle zu. `dir` ist der körperfeste Einheitsvektor zum
+     Standort (wie bei Anomalien und Flaggen). */
+  assetDir(d){ return V3(d.dir[0], d.dir[1], d.dir[2]).normalize(); },
   assetPos(d, t){
     const b = BODY_BY_NAME()[d.body] || LEIBNIZ;
+    if(d.kind==="rover" && d.dir)
+      return bodyPos(b,t).addScaledVector(this.assetDir(d), b.R + ROVER_CLEAR);
     const r = b.R + d.alt, w = Math.sqrt(b.mu/Math.pow(r,3));
     const a = d.phase + w*t;
     return bodyPos(b,t).add(V3(Math.cos(a)*r, 0, -Math.sin(a)*r));
   },
   assetVel(d, t){
     const b = BODY_BY_NAME()[d.body] || LEIBNIZ;
+    if(d.kind==="rover" && d.dir) return bodyVel(b,t).clone();
     const r = b.R + d.alt, w = Math.sqrt(b.mu/Math.pow(r,3));
     const a = d.phase + w*t, v = w*r;
     return bodyVel(b,t).add(V3(-Math.sin(a)*v, 0, -Math.cos(a)*v));
@@ -15603,7 +16209,8 @@ const Flight = {
     const t2s = m => (m/1000).toFixed(1)+" t";
     const mine = this.isTanker();
     for(const d of (Game.assets||[])){
-      if(d.kind==="wreck" || d.kind==="sat") continue;       // nichts zum Umpumpen
+      // nichts zum Umpumpen (der Rover fährt elektrisch, er hat gar keinen Tank)
+      if(d.kind==="wreck" || d.kind==="sat" || d.kind==="rover") continue;
       if(d.kind!=="tanker" && !mine) continue;               // geben darf nur ein Tanker
       if(this.pos.distanceTo(this.assetPos(d, this.t)) > 60) continue;
       if(this.vel.distanceTo(this.assetVel(d, this.t)) > 4) continue;
@@ -15722,6 +16329,9 @@ const Flight = {
       } else if(d.kind==="tanker"){
         mesh = new THREE.Group();
         const ship = buildPartMesh("starshipTank"); ship.position.y = -26; mesh.add(ship);
+      } else if(d.kind==="rover"){
+        // Zurückgelassener Rover: steht da, wo er abgestellt wurde (s. assetPos)
+        mesh = buildRoverMesh(false);
       } else {
         mesh = new THREE.Group();
         mesh.add(buildPartMesh("probe"));
@@ -15732,7 +16342,8 @@ const Flight = {
       // sonst ein unsichtbarer Punkt im Nichts – mit mehreren geparkten Tankern
       // sieht man ohne Namensschild nicht, welchen man gerade anfliegt.
       const marker = this.mkMarker((ASSET_ICON[d.kind]||"🛰")+" "+(d.name||"Objekt"),
-        d.kind==="tanker" ? "#5fc46a" : d.kind==="wreck" ? "#e04b4b" : "#d8c39a", true);
+        d.kind==="tanker" ? "#5fc46a" : d.kind==="wreck" ? "#e04b4b" :
+        d.kind==="rover" ? "#e8a33d" : "#d8c39a", true);
       this.assetObjs.push({d, mesh, marker});
     }
   },
@@ -16641,7 +17252,7 @@ const Flight = {
       const id = st[i], p = PARTS[id];
       if(!p) continue;
       if(p.type === "rcs") out.push({y: yy + p.h/2 - H/2, r: p.w/2 + 0.4});
-      if(!isRadial(id) && !satInStarship(st, id)) yy += p.h;
+      if(!isRadial(id) && !cargoInStarship(st, id)) yy += p.h;
     }
     return out;
   },
@@ -16760,8 +17371,24 @@ const Flight = {
   },
   deploySat(){
     if(!this.v || this.crashed || this.ended) return;
-    if(this.landed){ this.showMsg("Erst starten – dann Satelliten aussetzen!",2); return; }
+    /* 🛻 [N] setzt am BODEN den Rover ab und im Flug einen Satelliten – zwei
+       Situationen, die sich nie überschneiden: Ein Satellit gehört in den
+       Orbit, ein Rover auf die Oberfläche. Deshalb dieselbe Taste. */
+    if(this.landed && this.v.stack.includes("rover") && !this.v.fairingIntact){
+      this.deployRover(); return;
+    }
+    if(this.landed){
+      this.showMsg(this.v.stack.includes("rover")
+        ? "Erst das Fairing absprengen [F] – darunter kommt der Rover nicht heraus!"
+        : "Erst starten – dann Satelliten aussetzen!", 3);
+      return;
+    }
     if(this.v.fairingIntact){ this.showMsg("Erst das Fairing absprengen! [F]",2); return; }
+    // Rover im Flug: er gehört auf einen Boden, nicht in eine Umlaufbahn
+    if(this.v.stack.includes("rover") && !this.nextSatToDeploy() &&
+       !this.v.segs.some(s=>s.parts.includes("probe"))){
+      this.showMsg("🛻 "+this.roverTargetOk(), 5); return;
+    }
     // Komplett-Satelliten (Wetter/Strahlung/Späh) haben Vorrang vor dem Bausatz
     const pick = this.nextSatToDeploy();
     if(pick){ this.deploySpecialSat(pick.satId, pick.seg); return; }
@@ -16895,6 +17522,18 @@ const Flight = {
       if(stable){ this.satWeather = true; msg += " ☁️ Wetterdaten laufen ein!"; }
       else msg += " ⚠️ Kein stabiler Leibniz-Orbit – keine Wetterdaten!";
     }
+    if(satId==="satNav"){
+      /* Ein Navi-Satellit taugt NUR im Synchronband: Nur von dort steht er über
+         derselben Stelle, und nur dann ergibt eine Konstellation aus dreien
+         eine dauerhafte Abdeckung. Deshalb dieselbe Bedingung wie bei »geo1«
+         (isGeoOrbit = EINE Quelle). */
+      if(stable && isGeoOrbit(o.pe, o.ap)){
+        this.navSat = true;
+        msg += " 🛰️ Atomuhr läuft, Signal steht – er hängt jetzt fest über einer Stelle!";
+      } else msg += " ⚠️ Falsche Bahn! Ein Navi-Satellit braucht eine KREISRUNDE "+
+        "Synchronbahn ("+(GEO_MIN/1000).toFixed(0)+"–"+(GEO_MAX/1000).toFixed(0)+
+        " km, Pe UND Ap) – sonst wandert er über den Himmel und sein Signal ist wertlos.";
+    }
     if(satId==="satR"){
       if(o.body===LEIBNIZ && o.pe>250000 && o.ap>0){ this.satRad = true; msg += " ☢️ Strahlungsmessung aktiv!"; }
       else msg += " ⚠️ Zu niedrig! Strahlungsmessung braucht Pe > 250 km.";
@@ -16972,6 +17611,7 @@ const Flight = {
       }
       Game.assets.push({kind:"sat", body:bodyKey, alt:Math.round(o.alt),
         phase:Math.random()*Math.PI*2, name:PARTS[satId].name, com:satId==="satK",
+        navsat:satId==="satNav",   // zählt für die GPS-Konstellation (s. geoSatCount)
         stack:[satId]});   // für »🛰️ Objekte im All«
       autoSave();
     }
@@ -17051,6 +17691,12 @@ const Flight = {
   },
   runExperiment(){
     if(!this.v || this.crashed || this.ended) return;
+    /* 🪨 Am Steuer des Rovers macht [B] eine BODENPROBE statt eines
+       Laborexperiments. Das ist der ganze Unterschied zwischen den beiden
+       Geräten: Das Materiallabor »Curie« misst EINEN Ort (jede Situation
+       einmal), der Bohrer holt Gestein an MEHREREN Stellen derselben Welt –
+       dafür muss man fahren. */
+    if(this.roverActive && this.rover){ this.roverSample(); return; }
     const hasLab = this.v.segs.some(s=>s.parts.includes("lab"));
     if(!hasLab){ this.showMsg("Kein Materiallabor an Bord! 🔬",2); return; }
     if(this.charge < 15){ this.showMsg("🪫 Zu wenig Strom – das Experiment braucht 15 ⚡!",3); return; }
@@ -17313,6 +17959,15 @@ const Flight = {
       this.showMsg("🧑‍🚀 Bei EVA höchstens 2× Zeitraffer – der Sauerstoff läuft mit!",3);
       return false;
     }
+    /* ⚠️ Am Steuer des Rovers ebenfalls 2×: Bei 1000× führe er in einem
+       Wimpernschlag über den halben Mond, und die Bodenproben-Strecke wäre
+       keine Aufgabe mehr. Der PARKENDE Rover bremst den Zeitraffer NICHT –
+       wer auf Sonnenlicht für seine Batterie wartet, soll vorspulen dürfen. */
+    if(this.roverActive && this.rover && WARPS[i] > 2){
+      this.showMsg("🛻 Am Steuer des Rovers höchstens 2× Zeitraffer – zum Vorspulen "+
+        "erst mit [⇧V] zurück ins Schiff.",3);
+      return false;
+    }
     if(this.landed) return true;
     if(leibnizAlt(this.pos, this.t) < LEIBNIZ.atmoH && WARPS[i] > 50){
       this.showMsg("In der Atmosphäre maximal 50× Zeitraffer!",2); return false;
@@ -17461,17 +18116,56 @@ const Flight = {
     }
     // Wendigkeit: Basis-Reaktionsräder sind träge, RCS macht agil, Pilot*innen-Erfahrung hilft
     const nRcs = this.v.stack.filter(id=>PARTS[id].type==="rcs").length;
+    /* ⚠️⚠️ RCS WIRKT NUR IM VAKUUM – auch in der PHYSIK, nicht bloß in Optik und
+       Ton (Wunsch Simon: »die Raketen kommen mir unter 70 km sehr agil vor«).
+       Bis August 2026 zählte `nRcs` in JEDER Höhe: Eine Rakete mit einem
+       Düsenring drehte im dichtesten Fahrtwind mit 0,90 rad/s (51°/s) – das
+       ist die Wendigkeit eines Jägers, nicht die einer Rakete. Kaltgasdüsen
+       von ein paar hundert Newton kommen gegen den Staudruck des Aufstiegs
+       gar nicht an; gelenkt wird dort über Flossen und die schwenkbare Düse,
+       und genau dafür steht der Sockel 0,12. Schwelle ist dieselbe wie bei den
+       sichtbaren Stößen und beim Zischen (s. `_rcsWasRot` unten) – EINE Quelle
+       für Physik, Bild und Klang.
+       ⚠️ Ohne RCS ändert sich damit NICHTS: Der Aufstieg jeder Anfänger-Rakete
+       und aller 15 Tutorial-Stacks lief schon immer mit exakt diesen 0,12
+       rad/s, denn keiner von ihnen hat einen Düsenring in der Startstufe.
+       Betroffen sind nur Schiffe MIT Ring, und die werden in der Luft jetzt
+       genauso träge wie alle anderen. */
+    const rcsVac = leibnizAlt(this.pos, this.t) >= LEIBNIZ.atmoH;
     // Ohne RCS DEUTLICH träger (nur schwache Reaktionsräder), jeder Ring hilft kräftig
-    const agility = Math.min(1.8, 0.12 + 0.78*nRcs) * (1 + 0.08*this.crewLvl("pilot"));
+    const agility = Math.min(1.8, 0.12 + 0.78*(rcsVac ? nRcs : 0)) *
+                    (1 + 0.08*this.crewLvl("pilot"));
     // Bellyflop-Autopilot (Starship, [C]): übernimmt Lage & Schub komplett
     if(this.belly && (this.landed || this.crashed)) this.belly = null;
     if(this.belly) this.updateBelly(dt);
     // Docking-Autopilot (<200 m an der Station, [L])
     if(this.autoDock){ this.warpI = Math.min(this.warpI, 1); this.updateAutoDock(dt); }
-    if(warp<=2 && !this.powerDead && !this.commDead && !this.eva && !this.belly && !this.autoDock){
+    if(warp<=2 && !this.powerDead && !this.commDead && !this.eva && !this.roverActive &&
+       !this.belly && !this.autoDock){
       const rot = agility*dt, k=this.keys;
+      /* ⚠️⚠️ AUF DER RAMPE HÄLT DIE KLAMMER (Wunsch Simon: »die Rakete ist vor
+         dem Start schon bewegbar, das ergibt keinen Sinn«). Eine Rakete steht
+         bis zur Zündung in den Haltearmen des Startturms – sie lässt sich dort
+         weder neigen noch rollen, und mit WASD im Countdown herumzukippen sah
+         entsprechend falsch aus.
+         `landed && !flew` ist GENAU der Zustand »steht auf der Rampe, noch
+         nicht gezündet«: `flew` setzt start() auf false und stage() beim Zünden
+         sofort auf true (zusammen mit landed=false). Ein Schiff, das später
+         irgendwo LANDET, behält flew=true – es bleibt also drehbar, und das
+         soll es auch: vor dem Rückstart richtet man sich aus. */
+      const clamped = this.landed && !this.flew;
       const dq = new THREE.Quaternion();
       const apply=(axis,ang)=>{ dq.setFromAxisAngle(axis,ang); this.q.multiply(dq); };
+      if(clamped){
+        // Hinweis nur einmal je Tastendruck-Serie, sonst flackert die Meldung
+        const pressed = k["w"]||k["s"]||k["a"]||k["d"]||k["q"]||k["e"];
+        if(pressed && !this._clampMsg){
+          this._clampMsg = true;
+          this.showMsg("🔩 Die Rakete steckt noch in den Halteklammern – erst zünden "+
+            "[Leertaste], dann steuern!", 3);
+        } else if(!pressed) this._clampMsg = false;
+        // Schub darf man trotzdem schon vorwählen (↑/↓) – s. unten
+      } else {
       // Drehachse im Körperframe mitschreiben – daraus entstehen unten die
       // sichtbaren Düsenstöße (Vorzeichen wie bei apply(), damit die Fahnen
       // auf der richtigen Seite herauskommen).
@@ -17530,6 +18224,8 @@ const Flight = {
           }
         }
       }
+      }   // Ende des Steuer-Zweigs (in den Klammern wird nicht gedreht)
+      // Schub lässt sich AUCH auf der Rampe vorwählen – das ist der Countdown
       if(k["arrowup"])   this.throttle=Math.min(1,this.throttle+1.2*dt);
       if(k["arrowdown"]) this.throttle=Math.max(0,this.throttle-1.2*dt);
     }
@@ -17544,15 +18240,13 @@ const Flight = {
        schwenkbare Triebwerk – die kleinen Kaltgasdüsen kämen gegen den
        Fahrtwind ohnehin kaum an, und ihr Gas wäre im Flugwind sofort
        verweht. Ein Weißnebel-Stoß auf der Rampe sah entsprechend falsch aus.
-       ⚠️ Das ist BEWUSST nur Optik + Ton: `agility` oben bleibt unangetastet,
-       der Aufstieg und alle Tutorials fliegen sich exakt wie vorher.
-       ⚠️ Die Höhenabfrage steht am ENDE der &&-Kette – so kostet sie nur dort
-       etwas, wo wirklich gedreht wird, und nicht in jedem Substep. Maßgeblich
-       ist Leibniz: alle anderen Körper im Spiel haben `atmoH` 0, weit draußen
-       ist `leibnizAlt` ohnehin riesig. */
-    this._rcsWasRot = nRcs > 0 && !!this._rcsAxis && warp <= 2 && !this.eva &&
-                      !this.powerDead && !this.commDead && !this.landed &&
-                      leibnizAlt(this.pos, this.t) >= LEIBNIZ.atmoH;
+       ⚠️⚠️ Seit August 2026 gilt dieselbe Grenze auch für die PHYSIK: `rcsVac`
+       oben ist DIESELBE Größe und schaltet die Wendigkeit ab (s. dort). Bild,
+       Ton und Steuerung sagen damit dasselbe – vorher pustete unter 70 km
+       nichts, gedreht wurde aber trotzdem wie im All. */
+    this._rcsWasRot = nRcs > 0 && rcsVac && !!this._rcsAxis && warp <= 2 &&
+                      !this.eva && !this.roverActive &&
+                      !this.powerDead && !this.commDead && !this.landed;
     const m = this.mass(), s = this.activeSeg();
     // Ingenieur*innen an Bord sparen Treibstoff
     const fuelEff = 1 + 0.04*this.crewLvl("ing");
@@ -17789,8 +18483,10 @@ const Flight = {
         // den Flug beendete (z. B. auf Monti gelandet), ging leer aus – obwohl
         // Forschung am Boden genauso zählt wie im Orbit.
         this.checkMissions();
-        // ⚠️ Auch am Boden läuft die EVA weiter – s. stepEVA()
+        // ⚠️ Auch am Boden laufen EVA und Rover weiter – dieser Zweig kehrt
+        // vorzeitig zurück, und genau DANN sind beide unterwegs (s. stepEVA/stepRover)
         this.stepEVA(dt, warp);
+        this.stepRover(dt, warp);
         return;
       }
     }
@@ -17812,6 +18508,7 @@ const Flight = {
       });
     }
     this.stepEVA(dt, warp);
+    this.stepRover(dt, warp);
     // Trümmer abgeworfener Stufen weiterfliegen lassen
     for(const d of this.debris){
       const da = this.accel(d.pos, this.t);
@@ -18042,6 +18739,8 @@ const Flight = {
       labNew:(Game.labDone||[]).length > base.lab,
       anomalies:(Game.anomaliesFound||[]).length,
       flags:(Game.flags||[]).map(f=>f.body),
+      // 🛻 Welten, von denen eine Bodenprobe im Labor liegt ("MINZI-1" → "MINZI")
+      roverBodies:[...new Set((Game.roverSamples||[]).map(x=>String(x).split("-")[0]))],
       rescueLanded:!!this.rescueLanded,
       boosterLanded:!!this.statBoosterLanded,
       lzLanded:!!this.statLZLanded, shipLanded:!!this.statShipLanded,
@@ -18168,6 +18867,24 @@ const Flight = {
           phase:Math.random()*Math.PI*2, name:assetShipName(this.v.stack)}, snap));
       }
     }
+    /* 🛻 Ein abgesetzter Rover bleibt STEHEN, wo er steht – wie eine Flagge,
+       nur dass man ihn wieder fahren kann. Gespeichert wird der körperfeste
+       Standort (`dir`, wie bei Anomalien und Flaggen; absolute Koordinaten
+       blieben im Sonnensystem stehen, während der Planet darunter wegfliegt),
+       dazu der Batteriestand: Wer ihn leer stehen lässt, findet ihn leer
+       wieder – aufgeladen hat ihn bis dahin nur die Sonne.
+       ⚠️ Anders als die Schiffe hängt das NICHT an `inSpace`: Der Rover ist ja
+       gerade dann interessant, wenn der Lander längst wieder weg ist. */
+    if(this.rover){
+      const rv = this.rover;
+      const dir = rv.pos.clone().sub(bodyPos(rv.body, this.t)).normalize();
+      Game.assets = Game.assets||[];
+      const rovers = Game.assets.filter(x=>x.kind==="rover");
+      if(rovers.length >= 6) Game.assets.splice(Game.assets.indexOf(rovers[0]), 1);
+      Game.assets.push({kind:"rover", body:bodyKey(rv.body), alt:0,
+        dir:[dir.x, dir.y, dir.z], charge:Math.round(rv.charge),
+        name:"Rover »Krabbe« auf "+rv.body.name, stack:["rover"]});
+    }
     autoSave();
   },
   /* Zustands-Schnappschuss fürs Orbit-Inventar: Bauteile, Tankfüllung JE STUFE
@@ -18224,6 +18941,41 @@ const Flight = {
     autoSave();
     this.showMsg("🛰️ "+(a.name||"Objekt")+" übernommen – "+
       (a.alt/1000).toFixed(0)+"-km-Bahn um "+b.name+". Viel Erfolg! 🚀",6);
+  },
+  /* 🛻 Einen geparkten Rover wieder übernehmen (Hangar → »🛰️ Objekte im All«).
+     ⚠️⚠️ Der Flug braucht ein Fahrzeug – `Flight` ist ohne `this.v` nicht
+     lauffähig. Als Träger dient deshalb die LANDEPLATTFORM, mit der der Rover
+     gekommen ist: ein Sondenbus »Teller« mit dem Rover obendrauf, der sofort
+     abgesetzt wird. Das ist keine Notlösung, sondern das echte Bild – bei
+     Pathfinder/Sojourner steht die Plattform bis heute daneben, und bei
+     Curiosity die Abwurfstufe ein paar hundert Meter weiter. Sie hat kein
+     Triebwerk und fliegt nirgendwohin; sie ist der Parkplatz, zu dem [⇧V]
+     zurückschaltet.
+     ⚠️ Wie bei startFromAsset: Objekt VOR start() aus Game.assets nehmen,
+     sonst baut spawnAssets() einen zweiten Rover daneben auf. */
+  startFromRover(a){
+    const b = BODY_BY_NAME()[a.body] || LEIBNIZ;
+    const i = (Game.assets||[]).indexOf(a);
+    if(i>=0) Game.assets.splice(i,1);
+    this.start(VAB.vesselFrom(["probeS","rover"]), Game.pad);
+    this.fromAsset = true;      // keine Werbeeinnahmen für einen Parkplatz-Besuch
+    this.launchCost = 0;        // längst bezahlt und längst da draußen
+    const dir = this.assetDir(a);
+    this.landedBody = b;
+    this.landedRel = dir.clone().multiplyScalar(b.R + stackHeight(this.v.stack)/2);
+    this.pos.copy(bodyPos(b, 0)).add(this.landedRel);
+    this.vel.copy(bodyVel(b, 0));
+    this.landed = true; this.flew = true; this.throttle = 0;
+    this.q.setFromUnitVectors(V3(0,1,0), dir);
+    this.deployRover();
+    this.roverSolo = true;
+    // Batteriestand von damals – wer ihn leer stehen ließ, muss auf die Sonne warten
+    if(this.rover && a.charge!==undefined)
+      this.rover.charge = Math.max(0, Math.min(this.rover.maxCharge, a.charge));
+    autoSave();
+    this.showMsg("🛻 "+(a.name||"Rover")+" übernommen – er steht noch genau da, wo du ihn "+
+      "gelassen hast. Batterie "+Math.round((this.rover?this.rover.charge:0))+" ⚡. "+
+      "Fahren: W/S · lenken A/D · [B] Bodenprobe", 8);
   },
   showSummary(){
     // Ohne Start kein Flugbericht – aber die Rückerstattung muss man SEHEN,
@@ -19607,6 +20359,12 @@ const Flight = {
       const ap3 = this.assetPos(o.d, this.t);
       o.mesh.position.copy(ap3);
       o.mesh.visible = !this.map;
+      /* Ein geparkter Rover steht AUF einer Oberfläche – ohne Ausrichtung läge
+         er in der Landschaft, als hätte ihn jemand fallen lassen. Fahrtrichtung
+         ist beliebig (er ist ja abgestellt); wichtig ist nur, dass +Y nach oben
+         zeigt. Dieselbe Rechnung wie bei den Flaggen. */
+      if(o.d.kind==="rover" && o.d.dir)
+        o.mesh.quaternion.setFromUnitVectors(V3(0,1,0), this.assetDir(o.d));
       if(o.marker){
         // Kartenfilter: geparkte Objekte nur, wenn genau dieses das Ziel ist
         o.marker.visible = this.map &&
@@ -19709,6 +20467,26 @@ const Flight = {
       }
       e.mesh.visible = !this.map;
     }
+    /* 🛻 Rover ausrichten: dieselbe Rechnung wie bei der EVA zu Fuß – volle
+       Lage aus Aufrecht-Richtung UND Fahrtrichtung, denn das Modell schaut
+       nach +Z. `makeBasis(x,y,z)` braucht ein RECHTSHÄNDIGES Tripel: x = up × z.
+       ⚠️ Die Fahrtrichtung kommt hier NICHT aus der Geschwindigkeit (wie bei
+       der laufenden Figur), sondern aus `face`: Der Rover steht die meiste Zeit
+       still, und ein stehendes Fahrzeug soll seine Blickrichtung behalten. */
+    if(this.rover){
+      const rv = this.rover;
+      rv.mesh.position.copy(rv.pos);
+      const rUp = rv.pos.clone().sub(this.bodyCenter(rv.body)).normalize();
+      const f = rv.face.clone().addScaledVector(rUp, -rv.face.dot(rUp));
+      if(f.lengthSq() < 1e-9) f.copy(V3(1,0,0).cross(rUp));
+      f.normalize();
+      const xAx = rUp.clone().cross(f).normalize();
+      rv.mesh.quaternion.setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(xAx, rUp, f));
+      // Räder drehen sich mit der Fahrstrecke (Radius 1,25, s. stepRover)
+      for(const w of rv.wheels) w.rotation.x = rv.spin;
+      rv.mesh.visible = !this.map;
+    }
     /* Fußspuren mit ihrem Körper mitführen (die Instanzmatrizen sind
        körperfest, s. addFootprint) – ohne das bliebe die Spur im
        Sonnensystem stehen, während der Mond darunter wegfliegt. */
@@ -19751,8 +20529,12 @@ const Flight = {
     const cdir = fr.north.clone().multiplyScalar(Math.cos(this.camEl)*Math.cos(this.camAz))
       .addScaledVector(fr.east, Math.cos(this.camEl)*Math.sin(this.camAz))
       .addScaledVector(fr.up, Math.sin(this.camEl));
-    // Bei EVA folgt die Kamera der Astronaut*in statt der Rakete
-    const focus = this.eva && !this.map ? this.eva.pos.clone().sub(this.pos) : V3(0,0,0);
+    /* Die Kamera folgt dem, was man gerade STEUERT: der Astronaut*in bei EVA,
+       dem Rover, wenn man am Steuer sitzt – sonst dem Schiff (Szenen-Ursprung). */
+    const focus = this.map ? V3(0,0,0)
+      : this.eva ? this.eva.pos.clone().sub(this.pos)
+      : (this.roverActive && this.rover) ? this.rover.pos.clone().sub(this.pos)
+      : V3(0,0,0);
     // Fotomodus: freie Kamera – WASD/QE schieben den Blickpunkt (s. togglePhoto)
     if(this.photo){ this.photoCamMove(cd, cdir, fr.up); focus.add(this.photoPan); }
     this.camera.position.copy(focus).addScaledVector(cdir, cd);
@@ -20377,6 +21159,13 @@ const Flight = {
       ${this.eva ? `<div class="row"><span>🫁 Sauerstoff</span><span style="${
         this.evaO2<60?'color:var(--red);font-weight:700':''}">${
         Math.floor(this.evaO2/60)}:${Math.floor(this.evaO2%60).toString().padStart(2,"0")}</span></div>` : ""}
+      ${this.rover ? `<div class="row"><span>🛻 Rover ${this.roverActive?"(am Steuer)":"(geparkt)"}</span>
+        <span style="${this.rover.charge<40?'color:var(--red);font-weight:700':''}">🔋 ${
+        Math.round(this.rover.charge)} ⚡</span></div>
+        <div class="row"><span>🪨 Nächste Bodenprobe</span><span>${
+          this.rover.sampleD >= ROVER_SAMPLE_DIST
+            ? '<b style="color:var(--green)">jetzt [B]</b>'
+            : "in "+Math.ceil((ROVER_SAMPLE_DIST-this.rover.sampleD)*0.37)+" m"}</span></div>` : ""}
       <div class="row"><span>Stufen übrig</span><span>${this.v.segs.length}</span></div>
       <div class="row"><span>Treibstoff (Stufe)</span><span>${(s&&s.fuel)?fuelPct.toFixed(0)+" %":"–"}</span></div>
       ${s && s.srbFuel ? `<div class="row"><span>Feststoffbooster</span><span>${
