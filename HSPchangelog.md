@@ -1158,3 +1158,253 @@ selben Bild, A/B:
 Sichtbar verblassen kann davon nichts. Wer es trotzdem dezenter will, dreht
 `Bloom.strength` (0,80) herunter – das ist der einzige Regler, der die hellen
 Bereiche anhebt.
+
+---
+
+## 2026-08-10 (3) – EINE Oberfläche: Chunked-LOD-Kugel statt Geländescheibe + grober Kugel
+
+Alles in `index.html`. Das ist der offene Punkt aus dem Eintrag »gekrümmter
+Horizont« vom selben Tag: Die Scheiben liegen seither korrekt auf der Kugel, es
+gab aber weiterhin **zwei** Oberflächen – eine ebene 40-km-Geländescheibe unter
+16 km Höhe und darüber eine `SphereGeometry(R,128,64)`. Jetzt trägt eine
+Kachelkugel (Cube-Sphere-Quadtree mit prozeduraler Verfeinerung aus `terrainH`)
+beides, von der Rampe bis zum Orbit.
+
+### 0. Vorbemerkung zur alten Messung (wichtig fürs Nachmessen in HSP)
+
+Die Tabelle im vorigen Eintrag (»2 km → Meer 76–103 km«) stammt aus einem
+**Raycast** gegen `groundSea`. Ein Raycaster sieht den Ozean-VERTEX-SHADER nicht
+und trifft deshalb die ungekrümmte CPU-Geometrie. Nachgemessen mit dem
+JS-Zwilling `seaHeight` (der die Krümmung enthält), Höhe der gezeichneten
+Meeresscheibe über der Kugel:
+
+| Ost | gezeichnet (`seaHeight`) | was ein Raycast sieht |
+|---|---|---|
+| 20 km | **+1,3 m** | +334 m |
+| 40 km | **+1,3 m** | +1 333 m |
+| 80 km | **−6,2 m** | +5 311 m |
+
+Die Krümmung war also schon in Ordnung. Wer den Horizont misst, darf **nicht
+raycasten**, sondern muss die Oberfläche abtasten (`seaHeight` bzw. die
+Kachel-Abfrage) und den größten Höhenwinkel suchen.
+
+### 1. Was wirklich noch fehlte (gemessen)
+
+Die grobe Kugel ist ein Vielflach: Ihre Flächen hängen zwischen den Ecken durch,
+gemessen **−25 bis −173 m** unter R (Pfeilhöhe R·(1−cos(π/128)) = 180 m). Damit
+war der Horizont oberhalb der Meeresscheibe ein 128-Eck, und jenseits von 40 km
+gab es überhaupt kein Relief mehr – Gebirge am Horizont waren gemalte Textur.
+
+**A/B über offenem Wasser** (LMG-Rampe, 19 Bildspalten, 20° Blickfeld, Restfehler
+nach Parabel-Fit; ALT = grobe Kugel + Ozean, exakt rekonstruiert über die
+Facetten-Ebene, NEU = Kachelkugel + Ozean):
+
+| Höhe | ALT bildet | ALT Entfernung | ALT Fehler | NEU bildet | NEU Entfernung | NEU Fehler | Theorie √(2Rh) |
+|---|---|---|---|---|---|---|---|
+| 2 km | Ozean | 48,8 km | 0,04 px | Ozean | 48,8 km | 0,04 px | 49,0 km |
+| 5 km | Ozean | 76,5 km | 0,06 px | Ozean | 76,5 km | 0,06 px | 77,5 km |
+| 9 km | Kugel | 100,5–115 km | **3,47 px** | Kacheln | 103,3–105,3 km | **0,10 px** | 103,9 km |
+| 13 km | Kugel | 117–132 km | 2,62 px | Kacheln | 122,8–124,8 km | 0,10 px | 124,9 km |
+| 15,5 km | Kugel | 133–148 km | 2,35 px | Kacheln | 134–135,8 km | 0,12 px | 136,4 km |
+| 17 km | Kugel | 133,5–149,3 km | 1,88 px | Kacheln | 139,5–141,8 km | 0,13 px | 142,8 km |
+| 22 km | Kugel | 150,8–170,3 km | 1,67 px | Kacheln | 159,3–161,3 km | 0,13 px | 162,5 km |
+| 30 km | Kugel | 181,8–198,8 km | 1,75 px | Kacheln | 184–187,5 km | 0,16 px | 189,7 km |
+
+Also: Zittern des Horizonts **1,7–3,5 px → 0,10–0,16 px**, Streuung der
+Entfernung **±8…15 km → ±1…2 km**, und **kein Sprung mehr bei 16 km**.
+
+⚠️ Über LAND ist der Restfehler nach Parabel-Fit **kein** Qualitätsmaß mehr: Der
+Horizont ist jetzt echtes Gebirge. Gemessen bei 30 km Höhe stehen dort Gipfel von
+959–3 427 m in 195–234 km Entfernung – bei 3 427 m sagt die Theorie
+189,7 + 64,1 = 253,8 km, passt also.
+
+### 2. Aufbau
+
+Neu in `index.html`, direkt hinter `planetMaterial`:
+
+```js
+const CHUNK_N = 48, CHUNK_ROOT_D = 2, CHUNK_SPLIT = 1.6;
+const CHUNK_TILE_M = 364, CHUNK_SEA_D = 120, CHUNK_LH_D = 0.0075;
+const CHUNK_CACHE = 200, CHUNK_BACKDROP = TERRAIN_MAX_H + 600;
+const CHUNK_FACES = [ … ];        // (r × u) MUSS n ergeben!
+function chunkDisp(aH, aB, d, P){ … }   // JS-Zwilling des Vertex-Shaders
+function chunkColor(h, ny, fo, out, o){ … }  // aus shapeTerrain übernommen
+function makePlanetChunks(body, mat){ … }
+```
+
+- Sechs Würfelseiten, je ein Quadtree. Grundstufe = Tiefe 2 (6·4² = 96 Kacheln à
+  235 km), sofort beim Anlegen gebacken – sie ist der Rückfall, solange eine
+  feinere Kachel noch fehlt.
+- Kachel = 49×49-Gitter + Schürzenring, **ein gemeinsamer Indexpuffer** für alle.
+- Attribute: `position` (relativ zum Kachelursprung!), `normal`, `uv`, `color`,
+  `aObj` (Objektraum-Punkt), `aHB` (x = Landhöhe, y = Seegrund-Absenkung,
+  z = Küstenabstand in m), `aTile` (Nahfeld-Kachel-UV).
+- Oktaven an die Tiefe gekoppelt: `oct = clamp(d + 4, 5, TERRAIN_OCT_LOCAL)`.
+- Höhenfeld mit **Halo von einer Zelle** abtasten – sonst hat jede Kachelgrenze
+  eine Beleuchtungsnaht (die Normalen brauchen die Nachbarn jenseits der Kante).
+
+**Materialvariante:** `planetMaterial(b, {sea, aux, chunk:true})` bzw.
+`{share:<pU>}`. Kachelkugel und Rückfall-Kugel teilen sich **dasselbe pU**, sonst
+setzt `setViewUniforms` nur einer von beiden Kamera und Dunst.
+⚠️ `customProgramCacheKey` muss die chunk-Variante mit aufnehmen.
+
+### 3. Der Physik-Vertrag (das eigentliche Kernstück)
+
+Das Spiel kennt nur die Kugel (`alt = |pos| − R`). Der sichtbare Boden unter dem
+Schiff muss also auf R liegen. Das leistet **nicht mehr die gebackene Geometrie**
+(so machte es `shapeTerrain` mit `(h − h0)·w`), sondern der **Vertex-Shader**:
+
+```glsl
+cUp = normalize(aObj);
+float cD  = distance(aObj, uAnchor);
+float cW  = 1.0 - uFlatI*(1.0 - smoothstep(uFlat.x, uFlat.y, cD));
+float cQ  = 1.0 - smoothstep(uFlat.z, uFlat.w, cD);
+float cSf = uSeaI*(1.0 - smoothstep(uSeaF.x, uSeaF.y, cD));
+cDsp = (aHB.x - uH0*uFlatI*cQ)*cW - aHB.x + aHB.y*(cSf - 1.0);
+transformed += cUp*cDsp;
+objectNormal = normalize(mix(cUp, objectNormal, cW));
+```
+
+⚠️⚠️ **Der Gewinn ist, dass eine Kachel damit ANKERUNABHÄNGIG ist.** Sie wird nie
+neu gebacken, wenn der Anker umzieht – `reanchorGround` schreibt nur noch einen
+Uniform (`Flight.setChunkAnchor`), wo vorher 4–71 ms Geometriearbeit standen. Und
+weil Kacheln sich nie ändern, überleben sie im Cache über Flüge hinweg.
+
+⚠️ Der Ankerpunkt liegt auf der OBERFLÄCHE (`R + h0`), nicht auf R: Der Shader
+misst den räumlichen Abstand, auf einem 3 400-m-Gipfel wäre der Scheitel über dem
+Anker sonst 3 400 m »weit weg« und bekäme gar keine ebene Zone.
+
+⚠️ `uFlatI` bleibt **auf 1**. Der naheliegende Gedanke, die ebene Zone mit der
+Höhe auszublenden, ist falsch: Der BOOSTER landet, während das Schiff im Orbit
+steht, und sein Autopilot rechnet genauso mit |pos| = R.
+
+**Verifiziert** (Abweichung des gezeichneten Bodens unter dem Schiff von der
+Kugel): LMG **−0,003 m** · Äquator **+0,017 m** · Polar **−0,010 m**.
+Im Abstieg 40 → 0,1 km: ab 14 km ≤ 0,13 m, ab 3 km ≤ 0,03 m.
+Höhe auf der Rampe = halbe Raketenlänge (20 m bei H = 40) ✓.
+
+`Flight.terrainMeshH(e,n)` fragt jetzt `makePlanetChunks.columnT` – Schnitt der
+**Senkrechten** durch (e,n) mit dem echten Dreieck, inklusive Shader-Verschiebung
+(zwei Iterationen). Ein Baum steht an festem Ost/Nord, nicht auf einem Strahl aus
+dem Mittelpunkt. Bäume: 330 (LMG) / 420 (eq) / 0 (Polar), Abweichung 0,00 m.
+
+### 4. Vier Fallen, alle erst durch Messen gefunden
+
+1. **`prime` verfeinerte nur EINE Stufe je Durchlauf.** Die Kachel unter der
+   Rampe blieb auf Tiefe 2 (4,9 km Scheitelabstand) stehen, der Boden lag
+   **14,8 m** neben der Kugel, bis nach ~12 Bildern Tiefe 9 erreicht war.
+   Fix: `forceUntil` (im erzwungenen Lauf sofort backen statt einreihen) **plus**
+   `ensureUnder(p, ms)`, das die Kette unter dem Schiff IMMER fertig baut –
+   inklusive der drei Geschwister je Stufe, denn fehlt eines, zeichnet `visit`
+   wieder die Elternkachel.
+2. **Kein Kimm-Culling ⇒ der halbe Planet wurde verfeinert.** Bei »Abstand <
+   Kachelgröße·K« ist das für 235-km-Grundkacheln ein Radius von 755 km – mehr
+   als der Planet groß ist. Gemessen an der Rampe: **672 gezeichnete Kacheln**
+   (1,4 Mio. Dreiecke). Fix: `culled()` prüft *vor* dem Teilen gegen
+   Kimm(Kamerahöhe) + Kimm(`hMax` DIESER Kachel) + 400 m Aufschlag; ein
+   3 400-m-Gipfel steht noch 64 km hinter der Kimm im Bild, ein Ozean nicht.
+3. **Der Ozean-Zweig des Kugel-Shaders färbte die Wiese türkis.** `pLand` kommt
+   aus `uAux` mit 1,84 km je Texel; an den Rampen liegt das Land nur knapp über
+   dem Meeresspiegel (lh ≈ 0,0013), und die grobe Karte macht daraus stellenweise
+   Wasser. Aus dem Orbit richtig, im Nahfeld falsch. Fix: Die Kachel backt ihren
+   **eigenen** Küstenabstand `sd = lh/|∇lh|` (Meter, + = Land) in `aHB.z`, und im
+   Nahfeld entscheidet `smoothstep(-30, 30, vSd)`. Danach `pLand = max(pLand, cN)`,
+   damit Rauheit und Bump nachziehen – sonst spiegelt die Wiese wie Wasser.
+4. **Die Nahfeld-Blende war zu kurz.** Mit 2,6 → 17 km lag aus 9 km Höhe schon
+   der halbe Vordergrund in der 1,84-km-Textur und das Bild wurde sichtbar fahler.
+   Die alte Scheibe trug ihre Gras-Kachel bis 40 km. Jetzt `uNear = (18000, 45000)`.
+
+### 5. Ozean, Seegrund, Booster
+
+Der Ozean bleibt **unangetastet** (Gerstner-Wellen, Küstentabelle, Anti-Flimmer-
+Regeln, Blick von unten). Die Kacheln liefern ihm nur den Seegrund:
+
+- `CHUNK_SEA_D` = 120 m Absenkung unter Wasser, Rampe über `landH` (voll bei
+  lh = −0,0075 ≈ 10 km vor der Küste).
+- ⚠️ Mit dem Ankerabstand ausblenden (`uSeaF` 60 → 110 km): Weiter draußen bildet
+  der Seegrund selbst den Horizont, und ein um 120 m zu tiefes Meer wäre genau
+  der Fehler, den die Kachelkugel beheben soll.
+- ⚠️⚠️ `uSeaI` schaltet die Absenkung ganz ab, sobald die Meeresscheibe **nicht**
+  gezeichnet wird (über 16 km). Ihr einziger Zweck ist der Tiefenstreit mit deren
+  5-km-Dreiecken; ohne Scheibe gibt es keinen, und ein Booster, der downrange
+  wassert, versänke sonst sichtbar. Ein Sprung entsteht nicht: Genau wenn die
+  Absenkung einsetzt, legt sich die opake Scheibe darüber.
+- **Ankerversatz `uFlat.zw` von 25→60 km auf 8→30 km verkürzt.** Gemessen an der
+  eq-Rampe (h0 = 48,7 m): Ein Booster, der 30 km östlich wassert, lag mit dem
+  alten Wert 51 m unter der Kugel, jetzt 0,03 m.
+- **Booster-Anker** (`Flight.frame`): Steht das Schiff über 22 km und landet ein
+  Booster, wandert der Anker unter den BOOSTER – aber nur, wenn er über **Land**
+  niedergeht UND **weiter als 6 km** vom bisherigen Anker. Sonst kippt die RAMPE
+  aus der Ebene: gemessen bei 2 km Versatz Rampengelände R + 10,8 m, bei einem
+  Droneship-Anflug 30 km östlich sogar R + 48,8 m.
+
+**Booster-Regression (unverändert gut):** Superheavy ab eq, Trennung bei 30 %
+(8,1 km / 1 298 m/s) → **gecatcht, 0 m vom Turm**. Klassische Rakete
+(Tutorial-Stack »booster«): Droneship, Trennung bei 24 % (14,9 km / 930 m/s) →
+**gelandet, 10 m**; RTLS bei 32 % (12,6 km / 793 m/s) → **gelandet, 5 m**.
+
+### 6. Grafikstufen & Kosten
+
+Neu in `GFX_PRESETS`: `chunkD` (Teilungstiefe), `chunkK` (Teilungsabstand – der
+eigentliche Kostenregler), `chunkMs` (Backbudget je Bild).
+
+| Stufe | chunkD | Scheitelabstand | chunkK | chunkMs |
+|---|---|---|---|---|
+| Niedrig | 7 | 153 m | 1,1 | 2,5 ms |
+| Mittel | 8 | 77 m | 1,5 | 3,5 ms |
+| Hoch | 9 | 38 m | 1,9 | 5 ms |
+
+⚠️⚠️ **N und K gehören zusammen:** Der Bildfehler hängt am PRODUKT N·K. Große
+Kacheln mit kleinem K zeichnen dasselbe Bild wie kleine mit großem – bei einem
+Viertel der Draw-Calls. Gemessen an der Rampe: 32/2,4 → 253 Kacheln und +7,1 ms;
+48/1,6 → 63 Kacheln und +1,6 ms bei gleicher Scheiteldichte.
+
+Frametime (1280×820 CSS, interleaved A/B mit `gl.readPixels`-Sync, Median aus 30;
+⚠️ `gl.finish()` taugt nicht, es misst nur die CPU-Abgabe):
+
+| Stufe | Ansicht | Kacheln | gesamt | davon Kacheln |
+|---|---|---|---|---|
+| Niedrig | Rampe | 105 | 3,8 ms | **1,2 ms** |
+| Niedrig | 9 km | 152 | 9,6 ms | 2,8 ms |
+| Niedrig | Orbit | 60 | 2,0 ms | 0,1 ms |
+| Mittel | Rampe | 81 | 10,8 ms | 2,3 ms |
+| Mittel | 9 km | 113 | 11,4 ms | 3,0 ms |
+| Mittel | Orbit | 84 | 4,2 ms | 0,1 ms |
+| Hoch | Rampe | 78 | 20,0 ms | 4,5 ms |
+| Hoch | 9 km | 140 | 20,1 ms | 5,0 ms |
+| Hoch | Orbit | 90 | 16,7 ms | 0,3 ms |
+
+Dafür entfallen die 11 000 Dreiecke der Geländescheibe samt ihrem eigenen
+Material und der Neuformung bei jedem Umsetzen. Flugstart: **398 ms beim ersten
+Flug einer Sitzung** (Kacheln kalt), danach 189–245 ms – Kacheln sind
+ankerunabhängig und bleiben im Cache (Deckel 200 Stück ≈ 35 MB).
+
+⚠️ Ein echter A/B gegen den alten Build war nicht möglich: `index.html` liegt in
+diesem Repo **nicht unter Versionskontrolle**. Die ALT-Spalte der Horizonttabelle
+ist deshalb analytisch rekonstruiert (Facetten-Ebene der
+`SphereGeometry(R,128,64)` + `seaHeight`), die Frametime-Spalte »ohne Kacheln«
+misst die Szene ohne die Kachelgruppe.
+
+### 7. Entfallen
+
+- `terrainGeometry()` und `Flight.shapeTerrain()` – ersatzlos.
+- `Flight.groundPlane` (die Geländescheibe) – aus `groundGroup` entfernt; dort
+  hängen jetzt nur noch Meer, Strand und Wald, also das wirklich Ankerfeste.
+- `Flight.groundHaze` – die Luftperspektive steckt jetzt allein in
+  `planetMaterial` (uGHaze/uGHazeK) und gilt damit für Nah- UND Fernbereich.
+  Früher waren es zwei Formeln in zwei Materialien, und genau ihre Naht sah man
+  am Scheibenrand.
+- `GROUND_R` bleibt (Strand- und Meeresscheibe messen weiter in dieser Größe).
+
+### 8. Was NICHT gemacht wurde
+
+- Der Ozean ist **nicht** auf die Kugel gewandert (bewusst; s. oben).
+- Die Rückfall-Kugel `Flight.leibnizMesh` bleibt bestehen, jetzt aber
+  `TERRAIN_MAX_H + 600` = 4 000 m **unter** R. Sie füllt jedes Loch mit Planet
+  statt Weltraum und trägt weiterhin Uniforms, Position und das Polarlicht.
+  Sie kann nicht durchstoßen: Die ebene Zone zieht das Gelände höchstens um
+  `TERRAIN_MAX_H` nach unten.
+- Steht der Anker weit weg (Schiff 30 km entfernt gelandet, Booster-Notlandung
+  downrange), liegt das Gelände an der Rampe um h0 daneben – die Plattform sitzt
+  auf R. An den Rampen ist h0 = 5,8…48,7 m; sichtbar wäre das nur, wenn man aus
+  dieser Entfernung genau dorthin schaut.

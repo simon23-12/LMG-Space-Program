@@ -635,12 +635,26 @@ const V3 = (x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
    bewusst NUR auf »Hoch«: Sie kosten zusammen gemessen ~2 ms je Bild, und
    genau dafür ist die Stufe da. »Niedrig« und »Mittel« rendern die Flugszene
    weiterhin Pixel für Pixel wie vorher. */
+/* `chunkD` = maximale Teilungstiefe der Leibniz-Oberfläche (s.
+   `makePlanetChunks`), `chunkK` = ab welchem Abstand geteilt wird (der
+   eigentliche Kosten-Regler: er bestimmt, WIE VIELE Kacheln gleichzeitig im
+   Bild sind – gemessen an der Rampe 72 auf »Niedrig« gegen 102 auf »Hoch«),
+   `chunkMs` = wie lange pro Bild neue Kacheln gebacken werden dürfen.
+   Alle drei sind reine FEINHEITS-Regler: Die Kachelkugel
+   ersetzt auf JEDER Stufe die alte Geländescheibe, nur der Scheitelabstand
+   unter dem Schiff ändert sich (Tiefe 7 = 153 m · 8 = 77 m · 9 = 38 m).
+   ⚠️ Auch »Niedrig« liegt damit über der alten Scheibe, deren Ringe bei
+   4 km Abstand schon 574 m auseinander lagen – die Stufe kostet also
+   Draw-Calls, nicht Auflösung. */
 const GFX_PRESETS = {
   low: {name:"Niedrig", dpr:1,    shadow:0,    trees:110, flightShadow:0,    bloom:false,
+        chunkD:7, chunkK:1.1, chunkMs:2.5,
         info:"Für ältere Schulrechner: keine Schatten, einfache Auflösung."},
   mid: {name:"Mittel",  dpr:1.4,  shadow:1024, trees:260, flightShadow:0,    bloom:false,
+        chunkD:8, chunkK:1.5, chunkMs:3.5,
         info:"Empfohlen: Schatten in der Montagehalle, scharfes Bild."},
   high:{name:"Hoch",    dpr:2,    shadow:2048, trees:420, flightShadow:2048, bloom:true,
+        chunkD:9, chunkK:1.9, chunkMs:5,
         info:"Für kräftige Rechner: Schatten auch im Flug, Lichthöfe um Flamme "+
              "und Sonne, volle Schärfe."}
 };
@@ -7178,8 +7192,15 @@ vec2 sphUV(vec3 n){
    Kamera, Sonne und Planetendrehung verschieden sind. */
 function planetMaterial(b, opt){
   opt = opt || {};
-  const mat = new THREE.MeshStandardMaterial({map:makeBodyTexture(b), roughness:.92});
-  const pU = {
+  /* `chunk:true` = Variante für die Kachelkugel (s. makePlanetChunks): Sie
+     bekommt zusätzlich die Scheitelfarben und die Nahfeld-Grastextur, und ihr
+     Vertex-Shader verschiebt die Scheitel für die ebene Landefläche.
+     `share` reicht die Uniforms einer anderen Instanz durch – Kachelkugel und
+     Rückfall-Kugel MÜSSEN sich pU teilen, sonst setzt `setViewUniforms` nur
+     einer von beiden Kamera und Dunst. */
+  const mat = new THREE.MeshStandardMaterial({map:makeBodyTexture(b), roughness:.92,
+    vertexColors:!!opt.chunk});
+  const pU = opt.share || {
     uNoise:{value:detailNoiseTex()}, uGradK:{value:_detailGradK},
     uAux:{value:opt.aux || null},
     uL1:{value:16000}, uL2:{value:4200},   // Kachelgröße; Wellenlänge = /4
@@ -7214,10 +7235,49 @@ function planetMaterial(b, opt){
        uGHazeK = 0 schaltet alles ab (Kugel aus dem Orbit, alle anderen Körper). */
     uGHaze:{value:new THREE.Color(0xbfe6f5)}, uGHazeK:{value:0},
     uCloudTex:{value:null}, uCloudRot:{value:0}, uCloudI:{value:0},
-    uCloudH:{value:b.R*0.006}
+    uCloudH:{value:b.R*0.006},
+    /* ---- Kachelkugel (s. makePlanetChunks) ----------------------------
+       uAnchor = Ankerpunkt im Objektraum (der Punkt unter dem Schiff),
+       uH0 = Geländehöhe dort,
+       uFlat = (eben bis, voll ab, h0-Versatz bis, h0-Versatz aus),
+       uSeaF = (Seegrund-Absenkung voll bis, aus ab),
+       uNear = Kameraabstand, über den die Nahfeldtextur ausblendet.
+       ⚠️⚠️ `uFlatI` (Stärke der ebenen Zone) steht auf 1 und bleibt es. Der
+       naheliegende Gedanke, sie mit der Höhe auszublenden (im Orbit braucht
+       niemand eine ebene Landefläche), ist FALSCH: Der BOOSTER landet, während
+       das Schiff längst im Orbit steht, und sein Autopilot rechnet genau wie
+       das Schiff mit |pos| = R. Ohne ebene Zone stünde die Landing Zone im
+       Hang. Der Preis ist eine 900-m-Ebene mit 3,3-km-Rampe irgendwo auf dem
+       Planeten – aus dem Orbit sind das bei 600 km Radius unter 0,6 %. */
+    uAnchor:{value:new THREE.Vector3(b.R, 0, 0)}, uH0:{value:0}, uFlatI:{value:1},
+    /* ⚠️⚠️ z/w = über welche Strecke der ANKER-VERSATZ (−h0) ausläuft. Die
+       alte Geländescheibe hat ihn über ihre ganzen 40 km mitgeschleppt (sie
+       zeichnete `h − h0`); auf einer ganzen Kugel muss er verschwinden, sonst
+       ist der Planet um h0 gedellt. Gemessen an der eq-Rampe (h0 = 48,7 m) mit
+       25→60 km: Ein Booster, der 30 km östlich wassert, lag 51 m unter der
+       Kugel. Mit 8→30 km ist der Versatz dort weg (0,03 m); die künstliche
+       Neigung dazwischen ist h0/22 km, an den Rampen also unter 0,3 %. */
+    uFlat:{value:new THREE.Vector4(900, 4200, 8000, 30000)},
+    /* ⚠️⚠️ `uSeaI` schaltet die Seegrund-Absenkung ganz ab, sobald die
+       Meeresscheibe NICHT gezeichnet wird (über 16 km, s. Flight.frame).
+       Ihr einziger Zweck ist der Tiefenstreit mit deren 5-km-Dreiecken – ohne
+       Scheibe gibt es keinen, und dann ist ein 120 m zu tiefes Meer nur noch
+       falsch: Ein Booster, der downrange wassert, versänke sichtbar darin.
+       Ein Sprung entsteht dabei nicht: Genau in dem Moment, in dem die
+       Absenkung einsetzt, legt sich die opake Meeresscheibe darüber. */
+    uSeaF:{value:new THREE.Vector2(60000, 110000)}, uSeaI:{value:0},
+    /* ⚠️⚠️ uNear ist GEMESSEN, nicht geschätzt: Die alte Geländescheibe trug
+       ihre Gras-Kachel bis an ihren Rand in 40 km, erst dahinter kam die
+       Kugeltextur. Mit einem kurzen Übergang (2,6 → 17 km) lag aus 9 km Höhe
+       schon der halbe Vordergrund in der 1,84-km-Textur, und das Bild wurde
+       sichtbar fahler als vorher. 18 → 45 km bildet die alte Reichweite nach
+       und blendet trotzdem weich statt an einer Kante. Aliasing droht dabei
+       nicht: Bei 40 km deckt ein Bildpixel ~44 m ab, eine Kachel ist 364 m. */
+    uNear:{value:new THREE.Vector2(18000, 45000)}, uGrass:{value:null}
   };
   mat.userData.pU = pU;
   const sea = opt.sea ? "1" : "0";
+  const chunk = opt.chunk ? "1" : "0";
   const fine = Settings.q.dpr <= 1 ? "0" : "1";   // »Niedrig«: nur eine Oktave
   /* ⚠️⚠️ PFLICHT, sobald es zwei Varianten gibt: three cacht Shader-Programme
      und benutzt als Schlüssel standardmäßig `onBeforeCompile.toString()` – und
@@ -7225,15 +7285,50 @@ function planetMaterial(b, opt){
      Variable unterscheidet sich. Ohne eigenen Schlüssel bekäme der Mond das
      Ozean-Programm des Planeten (oder umgekehrt): ein Fehler, der erst beim
      zweiten Körper auftritt und wie ein Zufall aussieht. */
-  mat.customProgramCacheKey = ()=> "lmgPlanet|" + sea + fine;
+  mat.customProgramCacheKey = ()=> "lmgPlanet|" + sea + fine + chunk;
   mat.onBeforeCompile = sh=>{
     Object.assign(sh.uniforms, pU);
     sh.vertexShader = sh.vertexShader
-      .replace("void main() {", "varying vec3 vObj;\nvoid main() {")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n  vObj = position;");
-    sh.fragmentShader = sh.fragmentShader
       .replace("void main() {",
-        "#define PSEA " + sea + "\n#define PFINE " + fine + "\n" +
+        (opt.chunk ?
+        /* ⚠️⚠️ Die Scheitel liegen RELATIV ZUM KACHELURSPRUNG im Puffer (float32
+           löst bei 600 km nur noch 7 cm auf); `aObj` trägt den echten Punkt im
+           Objektraum des Planeten. Alles, was der Oberflächen-Shader braucht
+           (vObj), kommt deshalb aus aObj und nicht aus `position`. */
+        "attribute vec3 aObj;\n" +
+        "attribute vec3 aHB;\n" +   // x = Landhöhe, y = Seegrund-Absenkung, z = Küstenabstand (m)
+        "varying float vSd;\n" +
+        "attribute vec2 aTile;\n" +
+        "uniform vec3 uAnchor;\nuniform float uH0, uFlatI, uSeaI;\n" +
+        "uniform vec4 uFlat;\nuniform vec2 uSeaF;\nvarying vec2 vTile;\n" : "") +
+        "varying vec3 vObj;\nvoid main() {" +
+        (opt.chunk ? "\n  vec3 cUp = vec3(0.0, 1.0, 0.0); float cDsp = 0.0;" : ""))
+      /* ⚠️⚠️ HIER wird die Landefläche eben gemacht – im VERTEX-SHADER, nicht
+         beim Backen. Nur deshalb ist eine Kachel ankerUNabhängig und muss beim
+         Umsetzen des Ankers nicht neu gebacken werden (die alte Geländescheibe
+         kostete dafür 4–71 ms). Formel und Zwilling: s. `chunkDisp`. */
+      .replace("#include <beginnormal_vertex>", opt.chunk ? `
+  #include <beginnormal_vertex>
+  cUp = normalize(aObj);
+  float cD = distance(aObj, uAnchor);
+  float cW  = 1.0 - uFlatI*(1.0 - smoothstep(uFlat.x, uFlat.y, cD));
+  float cQ  = 1.0 - smoothstep(uFlat.z, uFlat.w, cD);
+  float cSf = uSeaI*(1.0 - smoothstep(uSeaF.x, uSeaF.y, cD));
+  cDsp = (aHB.x - uH0*uFlatI*cQ)*cW - aHB.x + aHB.y*(cSf - 1.0);
+  /* In der ebenen Zone ist die Fläche flach – die Gelände-Normale würde dort
+     einen Berg beleuchten, den es nicht mehr gibt. Also mit demselben w auf
+     die Kugelnormale blenden. */
+  objectNormal = normalize(mix(cUp, objectNormal, cW));` : "#include <beginnormal_vertex>")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n" + (opt.chunk ?
+        "  transformed += cUp*cDsp;\n  vObj = aObj + cUp*cDsp;\n  vTile = aTile;\n  vSd = aHB.z;"
+        : "  vObj = position;"));
+    sh.fragmentShader = sh.fragmentShader
+      /* Die Scheitelfarbe trägt allein das NAHFELD (s. unten) – der Standard-
+         Chunk würde sie über die ganze Kugel auf die Textur multiplizieren. */
+      .replace("#include <color_fragment>", "")
+      .replace("void main() {",
+        "#define PSEA " + sea + "\n#define PFINE " + fine + "\n#define PCHUNK " + chunk + "\n" +
+        (opt.chunk ? "uniform sampler2D uGrass;\nuniform vec2 uNear;\nvarying vec2 vTile;\nvarying float vSd;\n" : "") +
         "uniform sampler2D uAux, uCloudTex;\n" +
         "uniform vec2 uWarp, uBump;\n" +
         "uniform float uMott, uPx, uSeaRough, uSeaBump, uHazeI, uCloudRot, uCloudI, uCloudH;\n" +
@@ -7289,6 +7384,34 @@ function planetMaterial(b, opt){
     // einfarbig verwaschenen Flächen beim Heranzoomen.
     texelColor.rgb *= 1.0 + (pD2.w + pD1.w*0.7)*uMott;
   #endif
+  #if PCHUNK
+    /* ⚠️⚠️ NAHFELD: Die Kugeltextur hat 1,84 km je Texel – aus zehn Metern
+       Entfernung ist das ein Farbfleck, keine Wiese. Deshalb blendet dicht an
+       der Kamera dieselbe Kombination auf, die früher die Geländescheibe
+       trug: fast weiß gemalte Gras-Kachel (364 m Kantenlänge) × Scheitelfarbe
+       (Wiese/Wald/Fels/Firn, s. chunkColor). Der Übergang läuft über den
+       (⚠️ In diesem GLSL-Block NIEMALS Backticks benutzen – er steckt in einem
+        JS-Template-Literal und ein Backtick beendet es vorzeitig!)
+       KAMERAABSTAND, nicht über die Höhe – dadurch ist der Boden unter dem
+       Schiff immer scharf und der Horizont immer die Kugeltextur, egal ob man
+       steht, sinkt oder fliegt.
+       ⚠️ Auf See ausblenden (pLand): Der Seegrund hat keine Wiese. */
+    float cN = 1.0 - smoothstep(uNear.x, uNear.y, distance(vObj, uCam));
+    #if PSEA
+      /* ⚠️⚠️ Im Nahfeld entscheidet der KACHEL-Küstenabstand (vSd, aus landH
+         mit den Oktaven der Kachel), nicht die 1,84-km-Karte uAux: An den
+         Rampen liegt das Land nur knapp über dem Meeresspiegel, und die grobe
+         Karte machte daraus Wasser – die Wiese um den LMG-Startplatz war
+         türkis. Weiter draußen (cN → 0) übernimmt wieder uAux, dort ist es
+         dieselbe Kante wie auf der ganzen Kugel. */
+      cN *= smoothstep(-30.0, 30.0, vSd);
+    #endif
+    texelColor.rgb = mix(texelColor.rgb, texture2D(uGrass, vTile).rgb*vColor, cN);
+    /* Damit ziehen Rauheit und Relief-Bump nach: Ohne das bliebe die Wiese
+       vor der Rampe spiegelnd wie Wasser, weil beide an pLand hängen. Die
+       FARBE ist oben schon gemischt, diese Zeile wirkt also nur nach hinten. */
+    pLand = max(pLand, cN);
+  #endif
   diffuseColor *= texelColor;
   // Wolkenschatten: Oberflächenpunkt entlang der Sonne auf die Wolkenschale
   // schieben und dort die Deckung abtasten (die Schale dreht sich, also den
@@ -7335,7 +7458,8 @@ function planetMaterial(b, opt){
   }
   #endif`)
       /* ---- Luftperspektive: exakt dieselbe Formel wie in der Bodenszene ----
-         (dort per onBeforeCompile am Gelände-Material, s. Flight.groundHaze).
+         (die früher ein eigenes Material am Boden hatte – seit der Kachelkugel
+         gibt es nur noch DIESE eine Formel für Nah- und Fernbereich).
          Muss NACH der fertigen Farbe laufen, deshalb an <tonemapping_fragment>
          und nicht im Normalen-Chunk. */
       .replace("#include <tonemapping_fragment>",
@@ -7344,6 +7468,539 @@ function planetMaterial(b, opt){
         "#include <tonemapping_fragment>");
   };
   return mat;
+}
+
+/* =================================================================
+   CHUNKED-LOD-KUGEL  (`makePlanetChunks`) – EINE Oberfläche für Leibniz
+   -----------------------------------------------------------------
+   Bis August 2026 gab es ZWEI Oberflächen: eine ebene 40-km-Geländescheibe
+   unter 16 km Höhe und darüber eine grobe `SphereGeometry(R,128,64)`. Beide
+   waren einzeln repariert (Scheiben-Krümmung über `sphereDrop`, gemeinsamer
+   Dunst über `uGHazeK`), der Bruch blieb aber:
+   · Die Kugel ist ein VIELFLACH. Ihre Flächen hängen zwischen den Ecken um
+     R·(1−cos(π/128)) = 180 m durch – gemessen −25 bis −173 m. Damit lag sie
+     an der Silhouette UNTER der korrekt gekrümmten Meeresscheibe, und der
+     Horizont war ein 128-Eck: über 19 Bildspalten schwankte er um 2,2–2,7 px
+     um seine Parabel (gegen 0,6 px dort, wo das glatte Meer ihn bildete).
+   · Die Scheibe endet bei 40 km. Dahinter gab es keinerlei Relief mehr –
+     Gebirge am Horizont waren gemalte Textur, keine Geometrie.
+   · Ihr Rand wanderte bei jedem `reanchorGround` mit und musste dabei neu
+     geformt werden (gemessen 4–71 ms je Umsetzung).
+   Jetzt: ein Würfel, dessen sechs Seiten je einen QUADTREE tragen. Jede
+   Kachel ist ein 32×32-Gitter, das per `terrainH` auf die echte Geländehöhe
+   gehoben wird; geteilt wird, sobald die Kamera näher als das 2,4-fache der
+   Kachelgröße steht. Aus der Rampe wird damit dieselbe Fläche wie aus dem
+   Orbit – es gibt keinen Umschaltpunkt mehr.
+
+   ⚠️⚠️ DER PHYSIK-VERTRAG BLEIBT: Das Spiel kennt nur die Kugel
+   (`alt = |pos| − R`, aufgesetzt wird bei |pos| = R). Der sichtbare Boden
+   unter dem Schiff MUSS deshalb exakt auf R liegen. Das leistet nicht mehr
+   die gebackene Geometrie, sondern der VERTEX-SHADER: Er zieht das Relief
+   im Umkreis des Ankers auf null (`chunkDisp`, GLSL-Zwilling in
+   `planetMaterial`). Der Gewinn gegenüber dem alten `shapeTerrain` ist
+   entscheidend: Eine Kachel ist damit ANKERUNABHÄNGIG, wird also nie neu
+   gebacken, wenn der Anker umzieht – ein Umsetzen kostet jetzt nur noch
+   einen Uniform-Schreibvorgang statt 4–71 ms Geometriearbeit. Und weil die
+   Kacheln sich nie ändern, überleben sie den ganzen Spielstand im Cache.
+
+   ⚠️ Der OZEAN ist bewusst NICHT mit umgezogen: Gerstner-Wellen,
+   Küstentabelle, vier dokumentierte Anti-Flimmer-Regeln und der Blick von
+   unten hängen an der ankerfesten Scheibe. Die Kacheln liefern ihm nur den
+   SEEGRUND – abgesenkt um `CHUNK_SEA_D`, damit die 5-km-Dreiecke der
+   Meeresscheibe nicht mit ihm um den Tiefenpuffer streiten (dieselbe
+   Überlegung wie beim alten `deepen` in `shapeTerrain`).
+   ⚠️⚠️ Diese Absenkung wird mit dem Ankerabstand wieder ausgeblendet
+   (`uSeaF`): Weiter draußen bildet der Seegrund selbst den Horizont, und ein
+   um 120 m zu tiefes Meer wäre genau der Fehler, den die Kachelkugel
+   beheben soll.
+   ================================================================= */
+/* ⚠️⚠️ N und CHUNK_SPLIT gehören ZUSAMMEN: Der Bildfehler hängt am PRODUKT
+   N·K (Scheitelabstand ÷ Abstand = arc/(N·K·arc) an der Teilungsgrenze).
+   Große Kacheln mit kleinem K zeichnen also dasselbe Bild wie kleine mit
+   großem – aber mit einem Viertel der Draw-Calls, und die sind hier der
+   teure Posten. Gemessen an der Rampe mit 32/2,4: 253 gezeichnete Kacheln
+   und +7,1 ms je Bild; mit 48/1,6 sind es 63 Kacheln und +1,6 ms bei
+   gleicher Scheiteldichte. */
+const CHUNK_N      = 48;      // Quads je Kachelkante (49×49 Scheitel)
+const CHUNK_ROOT_D = 2;       // Grundstufe: 6·4² = 96 Kacheln à ~235 km
+const CHUNK_SPLIT  = 1.6;     // teilen, wenn Abstand < Kachelgröße·K
+const CHUNK_TILE_M = 364;     // Kantenlänge der Nahfeld-Graskachel (wie bisher)
+const CHUNK_SEA_D  = 120;     // Seegrund unter den Meeresspiegel
+const CHUNK_LH_D   = 0.0075;  // landH-Wert, ab dem die volle Tiefe erreicht ist
+/* ⚠️ Eine Kachel belegt 49²·72 B ≈ 173 KB. 200 sind ~35 MB und liegen damit
+   in derselben Größenordnung wie die Planetentexturen; sichtbar sind nie mehr
+   als ~90, der Rest ist Vorrat für den nächsten Flug. */
+const CHUNK_CACHE  = 200;
+/* Wie tief unter R liegt die Rückfall-Kugel? Sie darf NIE durch eine Kachel
+   stoßen, und die Landefläche zieht das Gelände um bis zu TERRAIN_MAX_H
+   nach unten (Anker auf einem 3400-m-Gipfel). */
+const CHUNK_BACKDROP = TERRAIN_MAX_H + 600;
+/* ⚠️ (r × u) MUSS die Außennormale n ergeben – sonst zeigen die Dreiecke
+   einer halben Kugel nach innen und werden weggecullt. */
+const CHUNK_FACES = [
+  {n:[ 1, 0, 0], r:[0, 0,-1], u:[0, 1, 0]},
+  {n:[-1, 0, 0], r:[0, 0, 1], u:[0, 1, 0]},
+  {n:[ 0, 1, 0], r:[1, 0, 0], u:[0, 0,-1]},
+  {n:[ 0,-1, 0], r:[1, 0, 0], u:[0, 0, 1]},
+  {n:[ 0, 0, 1], r:[1, 0, 0], u:[0, 1, 0]},
+  {n:[ 0, 0,-1], r:[-1,0, 0], u:[0, 1, 0]}
+];
+/* ---------- Scheitelverschiebung: JS-Zwilling des Vertex-Shaders ---------
+   ⚠️⚠️ MUSS Zeile für Zeile mit dem GLSL in `planetMaterial` übereinstimmen –
+   `terrainMeshH` (und damit jeder Baum) fragt DIESE Funktion, gezeichnet wird
+   die andere. Läuft beides auseinander, schweben die Bäume wieder.
+   aH = gebackene Landhöhe, aB = gebackene Seegrund-Absenkung (≤ 0),
+   d = Abstand zum Anker, P = die Uniforms (pU). */
+function chunkDisp(aH, aB, d, P){
+  const sm = THREE.MathUtils.smoothstep, F = P.uFlat.value, S = P.uSeaF.value;
+  const fi = P.uFlatI.value;
+  const w  = 1 - fi*(1 - sm(d, F.x, F.y));
+  const q  = 1 - sm(d, F.z, F.w);
+  const sf = P.uSeaI.value*(1 - sm(d, S.x, S.y));
+  return (aH - P.uH0.value*fi*q)*w - aH + aB*(sf - 1);
+}
+/* Landschaftsfarbe nach Höhe – dieselben Stufen wie Kugeltextur und 2D-Karte
+   (früher in `shapeTerrain`). Sie trägt allein das Nahfeld, s. planetMaterial. */
+function chunkColor(h, ny, fo, out, o){
+  const el = h/TERRAIN_MAX_H;
+  let r, g, b;
+  if(el < 0.34){                              // Wiese, im Wald dunkler
+    r = 0.25 + (0.15 - 0.25)*fo;
+    g = 0.55 + (0.34 - 0.55)*fo;
+    b = 0.30 + (0.18 - 0.30)*fo;
+  } else if(el < 0.68){                       // Wiese → Fels
+    const t = (el - 0.34)/0.34;
+    r = 0.25 + t*0.20; g = 0.55 - t*0.17; b = 0.30 + t*0.04;
+  } else {                                    // Fels → Firn → Schnee
+    const t = Math.min(1, (el - 0.68)/0.24);
+    r = 0.45 + t*0.44; g = 0.38 + t*0.53; b = 0.34 + t*0.60;
+  }
+  // Polar-Tönung aus der BREITE des Scheitels (die alte Scheibe nahm dafür die
+  // des Ankers – auf einer ganzen Kugel muss jeder Punkt seine eigene haben).
+  const polar = THREE.MathUtils.smoothstep(Math.abs(ny), 0.90, 0.975);
+  if(polar > 0){ r += (0.87-r)*polar; g += (0.91-g)*polar; b += (0.95-b)*polar; }
+  out[o] = r; out[o+1] = g; out[o+2] = b;
+}
+
+function makePlanetChunks(body, mat){
+  const R = body.R, N = CHUNK_N, VN = N + 1, GRID = VN*VN, VTOT = GRID + 4*VN;
+  const ARC0 = Math.PI*0.5*R;          // Bogenlänge einer ganzen Würfelseite
+  const TILE = (ARC0*0.5)/CHUNK_TILE_M;// Kacheln je Einheit u
+  const pU = mat.userData.pU;
+  const group = new THREE.Group();
+  group.matrixAutoUpdate = false;      // sitzt fest im Objektraum des Planeten
+  const faces = CHUNK_FACES.map(f=>({
+    nv:new THREE.Vector3(...f.n), rv:new THREE.Vector3(...f.r), uv:new THREE.Vector3(...f.u)}));
+
+  /* ---- Indexpuffer EINMAL für alle Kacheln (gleiche Topologie) ----------
+     Spart je Kachel 12 KB Upload; three darf ein BufferAttribute zwischen
+     Geometrien teilen. Dazu ein SCHÜRZENRING: Zwischen zwei LOD-Stufen klafft
+     sonst an der Kante ein Spalt, durch den man den Weltraum sieht. */
+  const iBuf = (()=>{
+    const idx = [], gi = (a,b)=> a*VN + b, sB = GRID;
+    for(let a=0;a<N;a++) for(let b=0;b<N;b++){
+      idx.push(gi(a,b), gi(a+1,b), gi(a+1,b+1));
+      idx.push(gi(a,b), gi(a+1,b+1), gi(a,b+1));
+    }
+    /* ⚠️ Die Wicklung ist je Kante verschieden: Die Schürzenwand muss nach
+       AUSSEN zeigen (weg vom Kachelinneren), sonst ist sie genau dort
+       weggecullt, wo sie den Spalt decken soll. */
+    const edges = [
+      {g:t=>gi(t,0), s:t=>sB+t,        flip:true },
+      {g:t=>gi(t,N), s:t=>sB+VN+t,     flip:false},
+      {g:t=>gi(0,t), s:t=>sB+2*VN+t,   flip:false},
+      {g:t=>gi(N,t), s:t=>sB+3*VN+t,   flip:true }
+    ];
+    for(const e of edges) for(let t=0;t<N;t++){
+      const A = e.g(t), B = e.g(t+1), C = e.s(t), D = e.s(t+1);
+      if(e.flip){ idx.push(A,C,D); idx.push(A,D,B); }
+      else      { idx.push(A,B,D); idx.push(A,D,C); }
+    }
+    return new THREE.BufferAttribute(new Uint16Array(idx), 1);
+  })();
+
+  const nodes = new Map();
+  let roots = [], pending = [], tick = 0, builtN = 0, maxD = 9, forceUntil = 0;
+  let splitK = CHUNK_SPLIT;
+  const _d = new THREE.Vector3(), _p = new THREE.Vector3();
+
+  function key(f,d,i,j){ return f+":"+d+":"+i+":"+j; }
+  function mkNode(f,d,i,j){
+    const size = 2/(1<<d), u0 = -1 + i*size, v0 = -1 + j*size;
+    const F = faces[f];
+    const dir = F.nv.clone().addScaledVector(F.rv, u0+size/2)
+                            .addScaledVector(F.uv, v0+size/2).normalize();
+    const n = {f, d, i, j, size, u0, v0, dir, arc: ARC0/(1<<d),
+               center: dir.clone().multiplyScalar(R), bs: ARC0/(1<<d)*0.8 + 3500,
+               angR: (ARC0/(1<<d))*0.72/R,     // echter Winkelradius der Kachel
+               hMax: TERRAIN_MAX_H,            // bis zum Backen vorsichtig annehmen
+               kids:null, mesh:null, geo:null, obj:null, hb:null, tick:0, active:false};
+    nodes.set(key(f,d,i,j), n);
+    return n;
+  }
+  function kidsOf(n){
+    if(!n.kids){
+      n.kids = [];
+      for(let a=0;a<2;a++) for(let b=0;b<2;b++)
+        n.kids.push(mkNode(n.f, n.d+1, n.i*2+a, n.j*2+b));
+    }
+    return n.kids;
+  }
+
+  /* ---------- Eine Kachel backen ---------------------------------------
+     ⚠️ Oktaven an die TIEFE koppeln (wie `landH` sie an die Verwendung
+     koppelt): Bei 235-km-Kacheln (Scheitelabstand 7,4 km) ist alles unter
+     ~15 km Wellenlänge unsichtbar und nur Rechenzeit. Tiefe+4 trifft genau
+     die Faustregel »feinste Oktave ≈ 2 Scheitelabstände«.
+     ⚠️ Das Höhenfeld wird mit einem HALO von einer Zelle abgetastet: Die
+     Normalen an der Kachelkante brauchen die Nachbarn JENSEITS der Kante,
+     sonst hat jede Kachelgrenze eine sichtbare Beleuchtungsnaht. */
+  function bakeNode(n){
+    const F = faces[n.f], S = n.size/N;
+    const oct = Math.max(5, Math.min(TERRAIN_OCT_LOCAL, n.d + 4));
+    const wantForest = n.d >= 6;                 // nur da, wo das Nahfeld greift
+    const HN = VN + 2, HT = HN*HN;
+    const hh = new Float32Array(HT), bb = new Float32Array(HT), ff = new Float32Array(HT);
+    const ll = new Float32Array(HT), sd = new Float32Array(HT);
+    const dxs = new Float32Array(HT*3);
+    for(let a=-1;a<=N+1;a++) for(let b=-1;b<=N+1;b++){
+      const o = (a+1)*HN + (b+1);
+      const u = n.u0 + a*S, v = n.v0 + b*S;
+      _d.copy(F.nv).addScaledVector(F.rv, u).addScaledVector(F.uv, v).normalize();
+      dxs[o*3] = _d.x; dxs[o*3+1] = _d.y; dxs[o*3+2] = _d.z;
+      const lh = landH(_d.x, _d.y, _d.z, oct);
+      ll[o] = lh;
+      hh[o] = terrainH(_d.x, _d.y, _d.z, oct, lh);
+      // Seegrund: unter Wasser absenken, damit die groben Dreiecke der
+      // Meeresscheibe nicht mit ihm um den Tiefenpuffer streiten.
+      bb[o] = lh < 0 ? -CHUNK_SEA_D*THREE.MathUtils.smoothstep(-lh, 0, CHUNK_LH_D) : 0;
+      ff[o] = wantForest && lh > 0 ? forestMask(_d.x, _d.y, _d.z, hh[o], lh) : 0;
+    }
+    /* ⚠️⚠️ EIGENER Küstenabstand je Scheitel (in METERN, + = Land).
+       Der Oberflächen-Shader entscheidet Land/Wasser sonst aus `uAux` – und
+       das ist eine 2048er Karte mit 1,84 km je Texel. Aus dem Orbit ist das
+       genau richtig, im NAHFELD nicht: An den Rampen liegt das Land nur
+       knapp über dem Meeresspiegel (lh ≈ 0,0013), und die grobe Karte macht
+       daraus stellenweise Wasser – die Wiese um den LMG-Startplatz war
+       türkis eingefärbt. Die Kachel kann es besser, weil sie `landH` mit
+       ihren eigenen Oktaven abtastet: sd = lh/|∇lh|, derselbe Ansatz wie in
+       `makeBodyTexture`, nur mit dem Raster der Kachel. */
+    for(let a=0;a<=N;a++) for(let b=0;b<=N;b++){
+      const o = (a+1)*HN + (b+1);
+      const px = (i)=> [dxs[i*3], dxs[i*3+1], dxs[i*3+2]];
+      const e1 = px((a+2)*HN + (b+1)), e0 = px((a)*HN + (b+1));
+      const f1 = px((a+1)*HN + (b+2)), f0 = px((a+1)*HN + (b));
+      const dxM = Math.hypot(e1[0]-e0[0], e1[1]-e0[1], e1[2]-e0[2])*R;
+      const dyM = Math.hypot(f1[0]-f0[0], f1[1]-f0[1], f1[2]-f0[2])*R;
+      const gx = dxM > 1e-6 ? (ll[(a+2)*HN+(b+1)] - ll[a*HN+(b+1)])/dxM : 0;
+      const gy = dyM > 1e-6 ? (ll[(a+1)*HN+(b+2)] - ll[(a+1)*HN+b])/dyM : 0;
+      const g = Math.hypot(gx, gy);
+      sd[o] = g > 1e-12 ? THREE.MathUtils.clamp(ll[o]/g, -12000, 12000)
+                        : (ll[o] > 0 ? 12000 : -12000);
+    }
+    const pos = new Float32Array(VTOT*3), nor = new Float32Array(VTOT*3),
+          uvA = new Float32Array(VTOT*2), col = new Float32Array(VTOT*3),
+          obj = new Float32Array(VTOT*3), hb  = new Float32Array(VTOT*3),
+          til = new Float32Array(VTOT*2);
+    // Ursprung der Kachel: ihr Mittelpunkt auf der Oberfläche. Alles Weitere
+    // liegt RELATIV dazu im Puffer (float32 löst bei 600 km nur 7 cm auf).
+    const org = n.dir.clone().multiplyScalar(R);
+    /* Naht an der Datumsgrenze: `atan2` springt dort von +π auf −π. Die
+       Kugeltextur hat RepeatWrapping in u – also wird u der Kachel stetig um
+       ihre Mitte herum aufgewickelt statt in [0,1) geklemmt. */
+    const uc = Math.atan2(n.dir.z, -n.dir.x)*0.15915494;
+    const A3 = [0,0,0];
+    let hMin = 1e9, hMax = -1e9;
+    const put = (o, a, b, drop)=>{
+      const ho = (a+1)*HN + (b+1);
+      const dx = dxs[ho*3], dy = dxs[ho*3+1], dz = dxs[ho*3+2];
+      const h = hh[ho], bt = bb[ho], rr = R + h + bt - drop;
+      obj[o*3] = dx*rr; obj[o*3+1] = dy*rr; obj[o*3+2] = dz*rr;
+      pos[o*3] = obj[o*3] - org.x; pos[o*3+1] = obj[o*3+1] - org.y; pos[o*3+2] = obj[o*3+2] - org.z;
+      hb[o*3] = h; hb[o*3+1] = bt; hb[o*3+2] = sd[ho];
+      let uu = Math.atan2(dz, -dx)*0.15915494;
+      uu = uc + (((uu - uc) % 1) + 1.5) % 1 - 0.5;      // stetig um die Mitte
+      uvA[o*2] = uu;
+      uvA[o*2+1] = 1 - Math.acos(THREE.MathUtils.clamp(dy, -1, 1))*0.31830989;
+      til[o*2] = (n.u0 + a*S)*TILE; til[o*2+1] = (n.v0 + b*S)*TILE;
+      chunkColor(h, dy, ff[ho], A3, 0);
+      col[o*3] = A3[0]; col[o*3+1] = A3[1]; col[o*3+2] = A3[2];
+      if(h < hMin) hMin = h; if(h > hMax) hMax = h;
+      // Normale aus den NACHBARN im Halo – exakt, ohne computeVertexNormals
+      const P = (aa,bb2)=>{
+        const q = (aa+1)*HN + (bb2+1), r2 = R + hh[q] + bb[q];
+        return [dxs[q*3]*r2, dxs[q*3+1]*r2, dxs[q*3+2]*r2];
+      };
+      const p1 = P(a+1,b), p0 = P(a-1,b), q1 = P(a,b+1), q0 = P(a,b-1);
+      const ux = p1[0]-p0[0], uy = p1[1]-p0[1], uz = p1[2]-p0[2];
+      const vx = q1[0]-q0[0], vy = q1[1]-q0[1], vz = q1[2]-q0[2];
+      let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+      const L = Math.hypot(nx, ny, nz) || 1;
+      nor[o*3] = nx/L; nor[o*3+1] = ny/L; nor[o*3+2] = nz/L;
+    };
+    for(let a=0;a<=N;a++) for(let b=0;b<=N;b++) put(a*VN + b, a, b, 0);
+    /* Schürzentiefe: reichlich das Doppelte des Scheitelabstands, aber
+       ⚠️ GEDECKELT. Bei den groben Stufen wären es sonst 3 km hohe Wände –
+       die kosten Füllrate und stehen an einer LOD-Grenze auch sichtbar in der
+       Landschaft. Zu decken ist nur der Höhenunterschied zwischen zwei
+       Stufen, und der bleibt unter ein paar hundert Metern. */
+    const drop = Math.min((n.arc/N)*2.5 + 12, 400);
+    for(let t=0;t<=N;t++){
+      put(GRID + t,          t, 0, drop);
+      put(GRID + VN + t,     t, N, drop);
+      put(GRID + 2*VN + t,   0, t, drop);
+      put(GRID + 3*VN + t,   N, t, drop);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("normal",   new THREE.BufferAttribute(nor, 3));
+    g.setAttribute("uv",       new THREE.BufferAttribute(uvA, 2));
+    g.setAttribute("color",    new THREE.BufferAttribute(col, 3));
+    g.setAttribute("aObj",     new THREE.BufferAttribute(obj, 3));
+    g.setAttribute("aHB",      new THREE.BufferAttribute(hb, 3));
+    g.setAttribute("aTile",    new THREE.BufferAttribute(til, 2));
+    g.setIndex(iBuf);
+    // ⚠️ Die Bounding-Sphere muss die SHADER-Verschiebung mit einschließen
+    // (bis zu h0 nach unten), sonst culled three Kacheln weg, die im Bild sind.
+    g.computeBoundingSphere();
+    g.boundingSphere.radius += TERRAIN_MAX_H + drop;
+    const m = new THREE.Mesh(g, mat);
+    m.position.copy(org); m.updateMatrix();
+    m.matrixAutoUpdate = false;
+    m.receiveShadow = true;
+    m.visible = false;
+    n.geo = g; n.mesh = m; n.obj = obj; n.hb = hb;
+    n.hMin = hMin; n.hMax = hMax;
+    group.add(m);
+    builtN++;
+  }
+  function freeNode(n){
+    if(!n.geo) return;
+    group.remove(n.mesh);
+    n.geo.dispose();
+    n.geo = n.mesh = n.obj = n.hb = null;
+    n.active = false;
+    builtN--;
+  }
+
+  /* ---------- LOD ------------------------------------------------------- */
+  function viewDist(n, vs){
+    let best = Infinity;
+    for(const v of vs){
+      const d = _p.copy(v).sub(n.center).length() - n.bs;
+      if(d < best) best = d;
+    }
+    return Math.max(0, best);
+  }
+  /* ⚠️⚠️ ALLES HINTER DER KIMM WEGWERFEN – und zwar BEVOR geteilt wird.
+     Das Frustum-Culling von three kann das nicht (es sieht nur den Bildkegel,
+     nicht die Wölbung), und ohne diese Prüfung verfeinert die Kachelkugel auch
+     die abgewandte Planetenhälfte: Bei einem Splitkriterium »Abstand <
+     Kachelgröße·3,2« ist das für die 235-km-Grundkacheln ein Radius von
+     755 km – mehr als der ganze Planetenumfang. Gemessen an der Rampe: 672
+     gezeichnete Kacheln (1,4 Mio. Dreiecke).
+     Reichweite = Kimm der Kamerahöhe + Kimm der BERGE IN DIESER Kachel: Ein
+     3400-m-Gipfel steht noch 64 km hinter der Kimm im Bild, ein Ozean nicht.
+     `hMax` kommt aus dem Backen; solange die Kachel ungebacken ist, wird
+     vorsichtig mit dem Höchstwert gerechnet. Aufschlag 400 m, weil die grobe
+     Stufe einen Gipfel zwischen ihren Scheiteln verfehlt haben kann. */
+  function culled(n, vs){
+    for(const v of vs){
+      const rv = v.length();
+      const hz = (rv > R ? Math.acos(Math.min(1, R/rv)) : 0)
+               + Math.acos(Math.min(1, R/(R + Math.max(0, n.hMax) + 400)));
+      const c  = THREE.MathUtils.clamp(_p.copy(v).normalize().dot(n.dir), -1, 1);
+      if(Math.acos(c) - n.angR < hz) return false;
+    }
+    return true;
+  }
+  function hideTree(n){
+    if(n.mesh) n.mesh.visible = false;
+    n.active = false;
+    if(n.kids) for(const k of n.kids) hideTree(k);
+  }
+  function visit(n, vs){
+    n.tick = tick;
+    // Unsichtbar? Dann auch NICHT verfeinern (s. `culled`).
+    if(culled(n, vs)){ hideTree(n); return; }
+    const dist = viewDist(n, vs);
+    if(n.d < maxD && dist < n.arc*splitK){
+      const ks = kidsOf(n);
+      let ready = true;
+      for(const k of ks) if(!k.geo){
+        /* ⚠️⚠️ Im ERZWUNGENEN Lauf (`prime`, beim Betreten der Flugansicht)
+           wird sofort gebacken statt eingereiht. Sonst verfeinert ein
+           Durchlauf nur EINE Stufe – die Kachel unter dem Schiff blieb
+           gemessen auf Stufe 2 (7,4 km Scheitelabstand) stehen und der Boden
+           lag 10 m neben der Kugel, bis nach ~12 Bildern Stufe 9 erreicht war. */
+        if(performance.now() < forceUntil) bakeNode(k);
+        else { ready = false; pending.push({n:k, pri:viewDist(k, vs)}); }
+      }
+      if(ready){
+        if(n.mesh) n.mesh.visible = false;
+        n.active = false;
+        for(const k of ks) visit(k, vs);
+        return;
+      }
+    }
+    n.active = true;
+    n.mesh.visible = true;
+    if(n.kids) for(const k of n.kids) hideTree(k);
+  }
+  /* Ältere, nicht gezeichnete Kacheln freigeben, sobald der Cache voll ist.
+     Die Grundstufe bleibt IMMER liegen – sie ist der Rückfall, wenn eine
+     feinere Kachel noch nicht fertig ist. */
+  function trim(){
+    if(builtN <= CHUNK_CACHE) return;
+    const cand = [];
+    for(const n of nodes.values())
+      if(n.geo && n.d > CHUNK_ROOT_D && !n.active && n.tick < tick) cand.push(n);
+    cand.sort((a,b)=>a.tick - b.tick);
+    for(const n of cand){
+      freeNode(n);
+      if(builtN <= CHUNK_CACHE*0.85) break;
+    }
+  }
+  function update(vs, budgetMs){
+    tick++;
+    maxD = Math.max(CHUNK_ROOT_D, Settings.q.chunkD|0);
+    splitK = Settings.q.chunkK || CHUNK_SPLIT;
+    pending.length = 0;
+    for(const n of roots) visit(n, vs);
+    if(pending.length){
+      pending.sort((a,b)=>a.pri - b.pri);
+      const t0 = performance.now();
+      for(const p of pending){
+        if(p.n.geo) continue;
+        bakeNode(p.n);
+        if(performance.now() - t0 > budgetMs) break;
+      }
+    }
+    trim();
+    return pending.length;
+  }
+  /* ⚠️⚠️ Die Kette UNTER dem Schiff wird IMMER fertig gebaut, egal wie voll
+     das Zeitbudget ist – an ihr hängt der Physik-Vertrag (der sichtbare Boden
+     unter dem Schiff muss auf R liegen). Gemessen beim allerersten Flug einer
+     Sitzung, als das Budget noch für alles zusammen galt: Die Kachel unter der
+     Rampe blieb auf Stufe 2 und der Boden lag 14,8 m unter der Kugel.
+     Die vier Geschwister müssen mit: Fehlt eines, zeichnet `visit` wieder die
+     ELTERNkachel und die feine Stufe wird gar nicht benutzt. */
+  function ensureUnder(p, ms){
+    const q = faceUV(_p.copy(p).normalize());
+    const rs = 2/(1 << CHUNK_ROOT_D), lim = (1 << CHUNK_ROOT_D) - 1;
+    let n = nodes.get(key(q.f, CHUNK_ROOT_D,
+      THREE.MathUtils.clamp(Math.floor((q.u + 1)/rs), 0, lim),
+      THREE.MathUtils.clamp(Math.floor((q.v + 1)/rs), 0, lim)));
+    const t0 = performance.now();
+    while(n && n.d < maxD && performance.now() - t0 < ms){
+      const ks = kidsOf(n), h = n.size/2;
+      for(const k of ks) if(!k.geo) bakeNode(k);
+      n = ks[(q.u >= n.u0 + h ? 1 : 0)*2 + (q.v >= n.v0 + h ? 1 : 0)];
+    }
+  }
+  /* Alles bauen, was die Sicht gerade braucht – für `start()`, damit auf der
+     Rampe nicht die Grundstufe aufpoppt. `ms` deckelt den Ausreißer nach oben;
+     nach dem ersten Flug ist das fast geschenkt (Kacheln bleiben im Cache). */
+  function prime(vs, ms){
+    maxD = Math.max(CHUNK_ROOT_D, Settings.q.chunkD|0);
+    splitK = Settings.q.chunkK || CHUNK_SPLIT;
+    const t0 = performance.now();
+    if(vs.length) ensureUnder(vs[0], 80);
+    forceUntil = t0 + ms;
+    update(vs, 0);
+    forceUntil = 0;
+  }
+
+  /* ---------- Abfragen (Bäume, Physik-Gegenprobe, Messungen) -------------
+     Liefert den Radius der GEZEICHNETEN Fläche in Richtung dir – also
+     inklusive Shader-Verschiebung, denn genau die sieht man. */
+  function faceUV(dir){
+    const ax = Math.abs(dir.x), ay = Math.abs(dir.y), az = Math.abs(dir.z);
+    const f = (ax >= ay && ax >= az) ? (dir.x > 0 ? 0 : 1)
+            : (ay >= az)             ? (dir.y > 0 ? 2 : 3)
+                                     : (dir.z > 0 ? 4 : 5);
+    const F = faces[f], dn = dir.dot(F.nv);
+    return {f, u: dir.dot(F.rv)/dn, v: dir.dot(F.uv)/dn};
+  }
+  function leafAt(dir){
+    const q = faceUV(dir);
+    // ⚠️ `roots` ist die LISTE aller Grundkacheln (6·4²) – der Einstieg muss
+    // über (Seite, i, j) gesucht werden, nicht über den Index der Seite.
+    const rs = 2/(1 << CHUNK_ROOT_D), lim = (1 << CHUNK_ROOT_D) - 1;
+    const ri = THREE.MathUtils.clamp(Math.floor((q.u + 1)/rs), 0, lim);
+    const rj = THREE.MathUtils.clamp(Math.floor((q.v + 1)/rs), 0, lim);
+    let n = nodes.get(key(q.f, CHUNK_ROOT_D, ri, rj));
+    if(!n) return null;
+    while(!n.active && n.kids){
+      const h = n.size/2;
+      const a = q.u >= n.u0 + h ? 1 : 0, b = q.v >= n.v0 + h ? 1 : 0;
+      const k = n.kids[a*2 + b];
+      if(!k || !k.geo) break;
+      n = k;
+    }
+    return n.geo ? {n, u:q.u, v:q.v} : null;
+  }
+  const _v0 = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(),
+        _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _nr = new THREE.Vector3();
+  function vtx(n, i, out){
+    const o = i*3;
+    out.set(n.obj[o], n.obj[o+1], n.obj[o+2]);
+    const d = chunkDisp(n.hb[i*3], n.hb[i*3+1], out.distanceTo(pU.uAnchor.value), pU);
+    return out.addScaledVector(_d.copy(out).normalize(), d);
+  }
+  /* Dreieck unter (u,v) – exakt die Zerlegung des Indexpuffers. */
+  function triAt(l){
+    const n = l.n, S = n.size/N;
+    let a = (l.u - n.u0)/S, b = (l.v - n.v0)/S;
+    a = THREE.MathUtils.clamp(a, 0, N - 1e-6); b = THREE.MathUtils.clamp(b, 0, N - 1e-6);
+    const i0 = Math.floor(a), j0 = Math.floor(b), fa = a - i0, fb = b - j0;
+    const A = i0*VN + j0, B = (i0+1)*VN + j0, C = (i0+1)*VN + (j0+1), D = i0*VN + (j0+1);
+    const t = fa >= fb ? [A,B,C] : [A,C,D];
+    vtx(n, t[0], _v0); vtx(n, t[1], _v1); vtx(n, t[2], _v2);
+    _nr.crossVectors(_e1.subVectors(_v1,_v0), _e2.subVectors(_v2,_v0));
+    return true;
+  }
+  function meshRadius(dir){
+    const l = leafAt(dir);
+    if(!l) return 0;
+    triAt(l);
+    const den = dir.dot(_nr);
+    if(Math.abs(den) < 1e-9) return R;
+    return _v0.dot(_nr)/den;
+  }
+  /* Höhe der gezeichneten Fläche über der ANKEREBENE an (Ost, Nord) – der
+     Ersatz für das alte `terrainMeshH` über der Ringscheibe. Gesucht ist der
+     Schnitt der SENKRECHTEN durch (e,n) mit dem Dreieck, nicht der eines
+     Strahls aus dem Mittelpunkt: Ein Baum steht an festem (e,n).            */
+  const _cb = new THREE.Vector3(), _cd = new THREE.Vector3();
+  function columnT(up, east, north, e, n){
+    const base = _cb.copy(east).multiplyScalar(e).addScaledVector(north, n);
+    let t = R;
+    for(let it=0; it<2; it++){
+      const dir = _cd.copy(up).multiplyScalar(t).add(base).normalize();
+      const l = leafAt(dir);
+      if(!l) return null;
+      triAt(l);
+      // Ebene: (P − v0)·nr = 0 mit P = up·t + base
+      const den = up.dot(_nr);
+      if(Math.abs(den) < 1e-9) return null;
+      t = (_v0.dot(_nr) - base.dot(_nr))/den;
+    }
+    return t;
+  }
+
+  // ---- Grundstufe sofort bauen: ohne sie gäbe es Löcher im Planeten ----
+  for(let f=0; f<6; f++){
+    const s = 1 << CHUNK_ROOT_D;
+    for(let i=0;i<s;i++) for(let j=0;j<s;j++){
+      const n = mkNode(f, CHUNK_ROOT_D, i, j);
+      bakeNode(n); roots.push(n);
+    }
+  }
+  return {group, update, prime, meshRadius, columnT, leafAt, faceUV,
+          stats:()=>({built:builtN,
+            drawn:Array.from(nodes.values()).filter(n=>n.mesh && n.mesh.visible).length})};
 }
 
 /* Wolkendecke aus dem Orbit: dieselbe Kur wie die Oberfläche. Die 1024er
@@ -8545,55 +9202,15 @@ function buildShoreTable(key, up, east, north){
    ⚠️ Die Segmentzahl muss das Küsten-Raster (82 m) auflösen: bei r = 40 km
    sind 4000 Segmente ~63 m Scheitelabstand. Mit 1200 (209 m) sieht die
    Küste sichtbar eckig aus. Kostet je ein Dreieck – der Fächer ist billig. */
-/* =================================================================
-   Geländescheibe der Bodenszene (Berge & Täler)
-   -----------------------------------------------------------------
-   Ringscheibe mit r = 40 km, deren Ringe nach außen QUADRATISCH weiter
-   werden: der 1. Ring liegt ~90 m vom Schiff, der äußerste ~2,4 km – nah
-   dran ist das Gelände fein, am Horizont grob. 128 × 44 Ringe ≈ 11 000
-   Dreiecke, also ungefähr so viel wie ein Baum-InstancedMesh.
-   Die UVs kommen wie bei CircleGeometry aus x/y, damit die Gras-Kachel
-   (repeat 220) unverändert weiterläuft.
-   ⚠️ Die HÖHEN setzt `reanchorGround`, nicht diese Funktion – sie hängen am
-   jeweiligen Ankerpunkt auf der Kugel. */
+/* ⚠️ Die 40-km-GELÄNDESCHEIBE gibt es nicht mehr (August 2026): Das Land
+   trägt seither die Kachelkugel (s. `makePlanetChunks`), und zwar von der
+   Rampe bis zum Orbit. Mit ihr sind `terrainGeometry()` und `shapeTerrain()`
+   ersatzlos entfallen. `GROUND_R` bleibt als Reichweite der ANKERFESTEN
+   Dinge stehen – Strand- und Meeresscheibe messen weiter in dieser Größe. */
 const GROUND_R = 40000;
 /* Dunst-Grundwerte am MEERESSPIEGEL – mit der Höhe skaliert sie Flight.hazeScale. */
 const HAZE_K_LAND = 1/70000;
 const HAZE_K_SEA  = 6.5e-5;
-function terrainGeometry(){
-  const SEG = 128, RINGS = 44;
-  const pos = [], uv = [], idx = [];
-  pos.push(0, 0, 0); uv.push(0.5, 0.5);
-  for(let ring=1; ring<=RINGS; ring++){
-    const t = ring/RINGS, r = GROUND_R*t*t;      // quadratisch = innen dicht
-    for(let s=0; s<SEG; s++){
-      const a = s/SEG*2*Math.PI;
-      const x = Math.cos(a)*r, y = Math.sin(a)*r;
-      pos.push(x, y, 0);
-      uv.push(x/(2*GROUND_R) + 0.5, y/(2*GROUND_R) + 0.5);
-    }
-  }
-  for(let s=0; s<SEG; s++)                        // Fächer um die Mitte
-    idx.push(0, 1 + s, 1 + (s+1)%SEG);
-  for(let ring=1; ring<RINGS; ring++){
-    const a0 = 1 + (ring-1)*SEG, b0 = 1 + ring*SEG;
-    for(let s=0; s<SEG; s++){
-      const s1 = (s+1)%SEG;
-      idx.push(a0+s, b0+s, b0+s1);
-      idx.push(a0+s, b0+s1, a0+s1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-  // Scheitelfarben: Wiese → Fels → Schnee, gefüllt von `shapeTerrain`.
-  // Ohne sie wären die Berge einfach grüne Buckel – die HÖHE muss man sehen.
-  g.setAttribute("color", new THREE.Float32BufferAttribute(
-    new Float32Array(pos.length).fill(1), 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
 const SHORE_SEGS = 4000;
 /* =================================================================
    RING-SCHEIBE für Strand und Fern-Meer (`ringDiscGeometry`)
@@ -12430,10 +13047,25 @@ const Flight = {
     // Feinrelief, echtes Meer mit Sonnenglitzer, Wolkenschatten, Lufthülle.
     // makeBodyTexture MUSS vor dem Zugriff auf _leibnizAux gelaufen sein.
     makeBodyTexture(LEIBNIZ);
+    /* ⚠️⚠️ Leibniz' Oberfläche ist seit August 2026 eine KACHELKUGEL
+       (s. makePlanetChunks) – dieselbe Fläche von der Rampe bis zum Orbit.
+       `leibnizMesh` bleibt als RÜCKFALL-Kugel stehen und trägt weiterhin
+       Uniforms (uCam/uPx/uGHaze), Position und das Polarlicht:
+       · 4 km unter der Oberfläche, damit sie nie durch eine Kachel stößt
+         (die Landefläche zieht das Gelände um bis zu TERRAIN_MAX_H nach
+         unten) und trotzdem jedes Loch mit Planet statt Weltraum füllt,
+       · beide Materialien teilen sich pU – sonst müsste jede Stelle, die
+         Kamera oder Dunst setzt, zwei Objekte kennen.
+       Die Kacheln hängen als KIND an ihr: Damit stimmen Objektraum,
+       Position und Sichtbarkeit von selbst (dieselbe Lehre wie bei
+       `updateSurfPatch`). */
+    this.chunkMat = planetMaterial(LEIBNIZ, {sea:true, aux:_leibnizAux, chunk:true});
     this.leibnizMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(LEIBNIZ.R, 128, 64),
-      planetMaterial(LEIBNIZ, {sea:true, aux:_leibnizAux}));
+      new THREE.SphereGeometry(LEIBNIZ.R - CHUNK_BACKDROP, 96, 48),
+      planetMaterial(LEIBNIZ, {sea:true, aux:_leibnizAux, share:this.chunkMat.userData.pU}));
     this.world.add(this.leibnizMesh);
+    this.planetChunks = makePlanetChunks(LEIBNIZ, this.chunkMat);
+    this.leibnizMesh.add(this.planetChunks.group);
     this.cloudShell = new THREE.Mesh(
       new THREE.SphereGeometry(LEIBNIZ.R*1.006, 96, 48),
       cloudShellMaterial(LEIBNIZ.R*1.006));
@@ -12538,40 +13170,19 @@ const Flight = {
     const grassTex = makeGroundTexture("grass"); grassTex.repeat.set(220,220);
     const sandTex  = makeGroundTexture("sand");  sandTex.repeat.set(220,220);
     const seaNorm  = makeSeaNormalTexture();   // UVs rechnet der Ozean-Shader selbst
-    // ⚠️ Kein flacher Kreis mehr: `terrainGeometry()` liefert eine Scheibe mit
-    // RINGEN, deren Scheitel in `reanchorGround` auf die echte Geländehöhe
-    // gehoben werden (Berge & Täler, s. terrainH). Die Ringe stehen innen eng
-    // und außen weit – nah am Schiff braucht man Details, 30 km entfernt nicht.
-    // ⚠️ Grundfarbe WEISS: die Landschaftsfarbe (Wiese/Wald/Fels/Schnee und
-    // die Polar-Tönung) kommt komplett aus den Scheitelfarben, s. shapeTerrain.
-    const groundMat = new THREE.MeshStandardMaterial({color:0xffffff, roughness:.95,
-      map:grassTex, vertexColors:true});
-    // ---- Luftperspektive (der Grund, warum ferne Berge nach Bergen aussehen) --
-    // Ohne sie hat ein Gipfel in 30 km Entfernung exakt dieselbe Farbe wie die
-    // Wiese vor den Füßen – dem Auge fehlt jeder Tiefenhinweis und die
-    // Landschaft wirkt flach, obwohl die Geometrie stimmt.
-    // ⚠️ Bewusst KEIN scene.fog: die Szene reicht über 1e10 m (Sonne, Planeten),
-    // ein globaler Nebel würde alles einfärben. Deshalb nur in DIESES Material
-    // injiziert, und die Entfernung kommt aus dem Objektraum der Scheibe.
-    // ⚠️ Entfernung zur KAMERA, nicht zum Anker: sonst liegt beim Blick aus
-    // 5 km Höhe auch der Boden direkt unter dem Schiff im vollen Dunst der
-    // 40-km-Scheibe und die ganze Landschaft wird ein milchiger Fleck.
-    this.groundHaze = {col:{value:new THREE.Color(0xbfe6f5)}, k:{value:HAZE_K_LAND}};
-    groundMat.onBeforeCompile = sh=>{
-      sh.uniforms.uHazeCol = this.groundHaze.col;
-      sh.uniforms.uHazeK   = this.groundHaze.k;
-      sh.vertexShader = sh.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying float vGDist;")
-        .replace("#include <project_vertex>",
-                 "#include <project_vertex>\nvGDist = length(mvPosition.xyz);");
-      sh.fragmentShader = sh.fragmentShader
-        .replace("#include <common>",
-                 "#include <common>\nvarying float vGDist;\nuniform vec3 uHazeCol;\nuniform float uHazeK;")
-        .replace("#include <tonemapping_fragment>",
-                 "gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeCol, 1.0 - exp(-vGDist*uHazeK));\n#include <tonemapping_fragment>");
-    };
-    this.groundPlane = new THREE.Mesh(terrainGeometry(), groundMat);
-    this.groundPlane.rotation.x = -Math.PI/2;
+    /* ⚠️⚠️ Die Geländescheibe ist WEG (August 2026) – das Land trägt jetzt die
+       Kachelkugel (s. makePlanetChunks). Die Gras-Kachel wandert deshalb in
+       den Oberflächen-Shader: Sie blendet dort über den Kameraabstand auf,
+       damit der Boden unter den Füßen nicht die 1,84-km-Texel der
+       Kugeltextur zeigt. Die Kachelgröße (364 m) ist DIESELBE wie früher
+       (2·40 km / repeat 220), das Bild vor der Rampe also unverändert. */
+    this.chunkMat.userData.pU.uGrass.value = grassTex;
+    /* ---- Luftperspektive (der Grund, warum ferne Berge nach Bergen aussehen) --
+       Sie steckt jetzt allein in `planetMaterial` (uGHaze/uGHazeK) und gilt
+       damit für Nah- UND Fernbereich. Früher waren es ZWEI Formeln in zwei
+       Materialien (`groundHaze` am Scheibenmaterial, uGHazeK an der Kugel),
+       und genau ihre Naht sah man am Scheibenrand. Gesetzt wird sie in
+       `frame()`, die Farbe kommt aus `skyHorizon` wie beim Meer. */
     /* ---- Strand: alles unter Wasser WEGSCHNEIDEN ------------------------
        Der Strand ist eine 40-km-Scheibe, von der 39 km unter dem Meer liegen
        (Sand y = 2, Meer y = 4). Genau da flimmerte es beim Auf- und Abstieg:
@@ -12679,7 +13290,10 @@ const Flight = {
     this.treeTrunks.count = this.treeCrowns.count = 0;
     // Gruppe: lokales X = Ost, Y = hoch, Z = Nord (Basis wird in start() gesetzt)
     this.groundGroup = new THREE.Group();
-    this.groundGroup.add(this.groundPlane, this.groundBeach, this.groundSea, this.seaPatch,
+    // ⚠️ Ohne `groundPlane`: Das LAND kommt aus der Kachelkugel, die am
+    // Planeten hängt und nicht am Anker. Hier bleiben nur die Dinge, die
+    // wirklich zum Anker gehören – Meer, Strand und Wald.
+    this.groundGroup.add(this.groundBeach, this.groundSea, this.seaPatch,
       this.treeTrunks, this.treeCrowns);
     this.world.add(this.groundGroup);
     // Startrampe
@@ -13523,7 +14137,7 @@ const Flight = {
     applyEnv(this.stationMesh,  this.envTex, 1);
   },
   /* Kontaktschatten unter dem Schiff. Der Boden unter dem Schiff liegt dank
-     `shapeTerrain` immer eben auf der Kugel, die Blase gehört also auf
+     die Kachelkugel immer eben auf R, die Blase gehört also auf
      `-up·alt` (Schiff = Szenen-Ursprung). Sie wird mit der Höhe größer und
      blasser – wie ein echter Halbschatten. */
   updateShipBlob(alt){
@@ -13858,12 +14472,18 @@ const Flight = {
     this.padGroup.traverse(o=>{ if(o.name==="mzArm") this.mzArms.push(o); });
     this.mzArmFold = 0;
     const polar = this.pad.id==="polar";
-    // groundPlane wird NICHT mehr hier getönt – seine Farbe (Wiese/Fels/Schnee
-    // und die Polar-Tönung) kommt aus den Scheitelfarben in `shapeTerrain`,
-    // die den Breitengrad des ANKERS auswerten statt der Rampen-ID.
+    // Das LAND wird nicht hier getönt – seine Farbe (Wiese/Fels/Schnee und die
+    // Polar-Tönung) kommt aus den Scheitelfarben der Kachelkugel, die den
+    // Breitengrad JEDES Scheitels auswerten statt der Rampen-ID.
     this.groundBeach.material.color.set(polar ? 0xb9c2cc : 0xd9c893);   // Kies statt Sand
     // Bodenszene an der Rampe verankern (Küste aus dem prozeduralen Terrain)
     this.reanchorGround(pd, "pad:"+this.pad.id);
+    /* ⚠️ Kacheln um die Rampe fertig backen, BEVOR das erste Bild steht –
+       sonst sieht man beim Betreten der Flugansicht die Grundstufe (7,4-km-
+       Dreiecke) für ein paar Bilder aufpoppen. Nach dem ersten Flug ist das
+       fast geschenkt: Kacheln sind ankerunabhängig und bleiben im Cache. */
+    if(this.planetChunks)
+      this.planetChunks.prime([this.pos.clone().sub(bodyPos(LEIBNIZ, this.t))], 140);
     /* Schatten neu einrichten: Rampe, Droneship und Rakete sind frisch gebaut,
        und die Grafikstufe kann sich seit dem letzten Flug geändert haben. */
     this.setFlightShadows();
@@ -13963,7 +14583,7 @@ const Flight = {
       this.beachClipU.value = BEACH_CLIP;         // Sand unter Wasser wegschneiden
       this.groundSea.position.set(42500, 4, 0);   seaU.uOrigin.value.set(42500, 0);
       this.seaPatch.position.set(3400, 4, 0);     patU.uOrigin.value.set(3400, 0);
-      this.groundPlane.visible = this.groundBeach.visible = true;
+      this.groundBeach.visible = true;
       this.groundSea.visible = this.seaPatch.visible = true;
       this.treeTrunks.visible = this.treeCrowns.visible = true;
     } else {
@@ -13982,7 +14602,6 @@ const Flight = {
         this.groundSea.position.set(0, 4, 0);  seaU.uOrigin.value.set(0, 0);
         this.seaPatch.position.set(0, 4, 0);   patU.uOrigin.value.set(0, 0);
       }
-      this.groundPlane.visible = (mode === "inland");
       // ⚠️ Der Strand gehört AUSSCHLIESSLICH zur Küste. Er hing hier mit an
       // `mode === "inland"` – und damit lag im Binnenland die komplette
       // 40-km-Sandscheibe (aus dem letzten Küsten-Anker, flach auf y = 2, und
@@ -13993,77 +14612,28 @@ const Flight = {
       this.treeTrunks.visible = this.treeCrowns.visible = (mode === "inland");
       this.groundSea.visible = this.seaPatch.visible = (mode === "opensea");
     }
-    if(mode !== "opensea"){
-      this.shapeTerrain(up, east, north);
-      this.placeTrees(up, east, north);
-    }
+    /* ⚠️⚠️ Statt die Geländescheibe neu zu formen (früher `shapeTerrain`,
+       4–71 ms) wandert nur noch der ANKER der Kachelkugel mit – ein einziger
+       Uniform. Die Kacheln selbst sind ankerunabhängig und bleiben liegen. */
     this._anchorDir = up.clone();
+    this.setChunkAnchor(up);
+    if(mode !== "opensea") this.placeTrees(up, east, north);
   },
-  /* ---------- Berge & Täler in die Geländescheibe rechnen ---------------
-     Hebt die Scheitel von `groundPlane` auf die Höhe aus `terrainH` – also
-     GENAU dasselbe Relief, das aus dem Orbit als Schummerung zu sehen ist.
-     ⚠️ Zwei Dinge, die nicht verhandelbar sind:
-     1. HÖHE RELATIV ZUM ANKER: Der Anker liegt immer unter dem Schiff, und
-        das Spiel setzt "gelandet" bei |pos| = R an – die Physik kennt also
-        nur die Kugel. Der Punkt unter dem Schiff MUSS deshalb auf y = 0
-        liegen, sonst schwebt die Rakete überm Tal oder steckt im Hang.
-     2. NAHBEREICH FLACH: zusätzlich blendet `w` das Relief innerhalb von
-        ~2,5 km aus. Dadurch ist die Landefläche eben, und weil `terrainH`
-        an der Küste ohnehin gegen 0 geht, kostet das dort gar nichts.
-     Kosten gemessen: ~2 ms (5 600 Scheitel, terrainH mit 8 Oktaven). */
-  shapeTerrain(up, east, north){
-    const g = this.groundPlane.geometry, p = g.attributes.position, col = g.attributes.color;
-    const R = LEIBNIZ.R, d = new THREE.Vector3();
-    // Polar-Tönung aus der BREITE des Ankers (nicht aus der Rampen-ID) –
-    // dann stimmt sie auch, wenn man irgendwo in der Eiswüste landet.
-    const polar = THREE.MathUtils.smoothstep(Math.abs(up.y), 0.90, 0.975);
-    const at = (e, n)=>{
-      d.copy(up).multiplyScalar(R).addScaledVector(east, e).addScaledVector(north, n).normalize();
-      return d;
-    };
-    const dd0 = at(0, 0);
-    const h0 = terrainH(dd0.x, dd0.y, dd0.z, TERRAIN_OCT_LOCAL);
-    // ⚠️ Seegrund ABSENKEN (nur an der Küste): Unter dem opaken Meer sieht man
-    // ihn nie – aber solange er nur ein paar Meter unter der Meeresscheibe
-    // liegt, streiten beide im Tiefenpuffer und das Wasser "grieselt" aus
-    // 10–20 km Höhe (dieselbe Ursache wie beim Strand, s. `beachClipU`).
-    // 120 m Luft beenden das zuverlässig; gemessen war ab ~100 m Ruhe.
-    const deepen = this.groundMode === "coast";
-    for(let i=0; i<p.count; i++){
-      // Objektraum der Bodengruppe: x = Ost, y = Nord (vor rotation.x), z = Höhe
-      const e = p.getX(i), n = p.getY(i), dist = Math.hypot(e, n);
-      const w = THREE.MathUtils.smoothstep(dist, 900, 4200);
-      const dv = at(e, n);
-      const h = terrainH(dv.x, dv.y, dv.z, TERRAIN_OCT_LOCAL);
-      /* ⚠️ Krümmung: Die Scheibe ist eben, der Planet nicht. Ohne diesen Term
-         steht ihr Rand bei 40 km um 1333 m ZU HOCH und macht mit dem Meer
-         zusammen den abgeknickten Horizont (s. Ozean-Vertex-Shader). Am
-         Anker – also unter dem Schiff – ist er exakt 0, die Landefläche und
-         alles, was die Physik anfasst, bleiben damit unberührt. */
-      p.setZ(i, (h - h0)*w - sphereDrop(e*e + n*n) -
-        (deepen ? 120*THREE.MathUtils.smoothstep(shoreDist(e, n), 40, 600) : 0));
-      // ---- Farbe nach Höhe: dieselben Stufen wie die Kugeltextur ----
-      const el = h/TERRAIN_MAX_H;
-      let r, gr, b;
-      if(el < 0.34){                            // Wiese, im Wald dunkler
-        const fo = forestMask(dv.x, dv.y, dv.z, h);
-        r = 0.25 + (0.15 - 0.25)*fo;
-        gr = 0.55 + (0.34 - 0.55)*fo;
-        b = 0.30 + (0.18 - 0.30)*fo;
-      } else if(el < 0.68){                     // Wiese → Fels
-        const t = (el - 0.34)/0.34;
-        r = 0.25 + t*0.20; gr = 0.55 - t*0.17; b = 0.30 + t*0.04;
-      } else {                                  // Fels → Firn → Schnee
-        const t = Math.min(1, (el - 0.68)/0.24);
-        r = 0.45 + t*0.44; gr = 0.38 + t*0.53; b = 0.34 + t*0.60;
-      }
-      if(polar > 0){ r += (0.87-r)*polar; gr += (0.91-gr)*polar; b += (0.95-b)*polar; }
-      col.setXYZ(i, r, gr, b);
-    }
-    p.needsUpdate = true; col.needsUpdate = true;
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
+  /* ---------- Anker der Kachelkugel setzen (Landefläche eben machen) -----
+     `up` = Richtung des Punktes, an dem die Physik »Boden« sagt. Alles
+     Weitere macht der Vertex-Shader (s. `chunkDisp`).
+     ⚠️ Der Ankerpunkt liegt auf der OBERFLÄCHE (R + h0), nicht auf R: Der
+     Shader misst den räumlichen Abstand, und auf einem 3400-m-Gipfel wäre
+     der Scheitel über dem Anker sonst 3400 m »weit weg« und bekäme gar keine
+     ebene Zone mehr. */
+  setChunkAnchor(up){
+    if(!this.chunkMat) return;
+    const P = this.chunkMat.userData.pU;
+    const h0 = terrainH(up.x, up.y, up.z, TERRAIN_OCT_LOCAL);
+    P.uAnchor.value.copy(up).multiplyScalar(LEIBNIZ.R + h0);
+    P.uH0.value = h0;
     this._terrainH0 = h0;
+    this._chunkAnchor = up.clone();
   },
   /* ---------- Wald: steht da, wo `forestMask` Wald sagt -----------------
      Vorher standen 170 Bäume in einem festen Zufallsmuster um die Rampe –
@@ -14071,50 +14641,22 @@ const Flight = {
      Position das Terrain: kein Wald im Wasser, keiner über der Baumgrenze,
      keiner in der Polarzone (`forestMask` liefert dort 0) – und die Bäume
      sitzen auf der Geländehöhe statt auf y = 0. */
-  /* ---------- Höhe der GEZEICHNETEN Geländescheibe an (Ost, Nord) ----------
-     ⚠️⚠️ `terrainH` ist die analytische Funktion, die GEOMETRIE ist eine
-     Ringscheibe mit quadratisch wachsenden Ringen – bei 10 km Abstand sind ihre
-     Dreiecke rund 900 m breit. Zwischen zwei Scheiteln interpoliert das Mesh
-     LINEAR, die Funktion nicht: Ein Punkt auf einer kleinen Kuppe liegt
-     analytisch hoch, die Dreiecksfläche darunter schneidet sie aber ab. Genau
-     daran hingen die Bäume in der Luft (Bug-Report Simon) – gemessen am
-     LMG-Startplatz: Median 92 m zu hoch, Extremwert 887 m, einzelne auch 43 m
-     im Boden versenkt. Wer etwas AUF den sichtbaren Boden stellt, muss die
-     Höhe des MESHES nehmen, nicht die der Funktion.
-     Bilinear zwischen den vier umgebenden Scheiteln – die Gitterlage ist
-     analytisch bekannt (Ring aus r = GROUND_R·t², Segment aus dem Azimut), es
-     braucht also weder Raycasts noch eine Suche. Nimmt automatisch alles mit,
-     was `shapeTerrain` sonst noch macht (z. B. den abgesenkten Seegrund). */
+  /* ---------- Höhe der GEZEICHNETEN Oberfläche an (Ost, Nord) --------------
+     ⚠️⚠️ `terrainH` ist die analytische Funktion, GEZEICHNET wird ein Gitter –
+     und zwischen zwei Scheiteln interpoliert das Mesh LINEAR, die Funktion
+     nicht: Ein Punkt auf einer kleinen Kuppe liegt analytisch hoch, die
+     Dreiecksfläche darunter schneidet sie ab. Genau daran hingen die Bäume in
+     der Luft (Bug-Report Simon): Median 92 m zu hoch, Extremwert 887 m. Wer
+     etwas AUF den sichtbaren Boden stellt, muss die Höhe des MESHES nehmen.
+     Seit August 2026 ist dieses Mesh die Kachelkugel; die Rechnung steckt
+     deshalb in `makePlanetChunks.columnT` (Schnitt der SENKRECHTEN durch
+     (e,n) mit dem echten Dreieck, inklusive der Shader-Verschiebung – ein
+     Baum steht an festem Ost/Nord, nicht auf einem Strahl aus dem
+     Mittelpunkt). Rückgabe wie früher: Höhe über der ANKEREBENE. */
   terrainMeshH(e, n){
-    const g = this.groundPlane && this.groundPlane.geometry;
-    if(!g) return 0;
-    const SEG = 128, RINGS = 44, P = g.attributes.position;
-    const idx = (ring, seg)=> ring <= 0 ? 0
-                            : 1 + (ring-1)*SEG + (((seg % SEG) + SEG) % SEG);
-    const r = Math.hypot(e, n);
-    if(r >= GROUND_R) return P.getZ(idx(RINGS, Math.round(Math.atan2(n, e)/(2*Math.PI)*SEG)));
-    const tr = Math.sqrt(r/GROUND_R)*RINGS;          // Umkehrung von r = GROUND_R·t²
-    const ts = (Math.atan2(n, e)/(2*Math.PI) + 1)*SEG;
-    const r0 = Math.floor(tr), s0 = Math.floor(ts);
-    /* ⚠️ Barycentrisch auf dem ECHTEN Dreieck, nicht bilinear über das Viereck:
-       Die Ringe liegen quadratisch gestaffelt und auf Kreisbögen, das Viereck
-       ist also windschief. Bilinear blieben an den groben Außenringen bis zu
-       10 m Fehler stehen. `terrainGeometry` teilt jedes Feld als
-       (A,C,D) + (A,D,B) mit A=(Ring,s) B=(Ring,s+1) C=(Ring+1,s) D=(Ring+1,s+1). */
-    const A = idx(r0, s0), B = idx(r0, s0+1), C = idx(r0+1, s0), D = idx(r0+1, s0+1);
-    const tri = (i, j, k)=>{
-      const ax = P.getX(i), ay = P.getY(i), bx = P.getX(j), by = P.getY(j),
-            cx = P.getX(k), cy = P.getY(k);
-      const d0 = (by-cy)*(ax-cx) + (cx-bx)*(ay-cy);
-      if(Math.abs(d0) < 1e-9) return null;
-      const w0 = ((by-cy)*(e-cx) + (cx-bx)*(n-cy))/d0;
-      const w1 = ((cy-ay)*(e-cx) + (ax-cx)*(n-cy))/d0;
-      return {w0, w1, h: w0*P.getZ(i) + w1*P.getZ(j) + (1-w0-w1)*P.getZ(k)};
-    };
-    const t1 = tri(A, C, D);
-    if(t1 && t1.w0 >= -1e-6 && t1.w1 >= -1e-6 && t1.w0 + t1.w1 <= 1+1e-6) return t1.h;
-    const t2 = tri(A, D, B);
-    return t2 ? t2.h : (t1 ? t1.h : 0);
+    if(!this.planetChunks || !this.gUp) return 0;
+    const t = this.planetChunks.columnT(this.gUp, this.gEast, this.gNorth, e, n);
+    return t === null ? 0 : t - LEIBNIZ.R*0.999995;
   },
   placeTrees(up, east, north){
     const R = LEIBNIZ.R, d = new THREE.Vector3(), tm = new THREE.Matrix4();
@@ -15385,7 +15927,7 @@ const Flight = {
      Oberfläche liegt bis zu 107 m TIEFER. Bei einem 60 m hohen Lander
      sieht das aus wie ein schwebendes Schiff (Bug-Report Simon, Monti-
      Tutorial). Leibniz hat das Problem nie gehabt, weil dort die
-     Bodenszene (terrainGeometry/shapeTerrain) über der Kugel liegt.
+     Bodenszene (heute die Kachelkugel) das Relief selbst zeichnet.
      Die Lösung ist dieselbe wie dort, nur ohne Relief: ein fein
      aufgelöstes Stück Kugel unter dem Schiff.
      · Gebaut wird ein LÄNGEN-/BREITEN-Ausschnitt derselben SphereGeometry
@@ -20221,13 +20763,10 @@ const Flight = {
     // tiefer Sonne also golden bis rot. Nicht ganz voll, sonst verliert das
     // Glitzern bei Sonnenuntergang jede Zeichnung im Grün/Blau.
     U.uSunCol.value.setHex(0xfff2df).lerp(this.sunTintCol, 0.85);
-    // Luftperspektive des Geländes: dieselbe Horizontfarbe wie das Meer, damit
-    // ferne Berge und ferne See im selben Dunst verschwinden – und dieselbe
-    // Höhenabhängigkeit, sonst reißt der Dunst zwischen Land und See auf.
-    this.groundHaze.col.value.copy(U.uHorizonCol.value);
-    const hz = this.hazeScale(alt === undefined ? 0 : alt);
-    this.groundHaze.k.value = HAZE_K_LAND * hz;
-    U.uHaze.value           = HAZE_K_SEA  * hz;
+    // Luftperspektive des MEERES. Das Gelände bekommt seine in `frame()`
+    // (uGHazeK) – dieselbe Horizontfarbe und dieselbe Höhenabhängigkeit,
+    // sonst reißt der Dunst zwischen Land und See auf.
+    U.uHaze.value = HAZE_K_SEA * this.hazeScale(alt === undefined ? 0 : alt);
   },
   /* ---------- Kamera-abhängige Uniforms von Meer & Wolken ----------
      ⚠️ MUSS direkt vor JEDEM render() mit der jeweils benutzten Kamera
@@ -20355,7 +20894,7 @@ const Flight = {
     const relLp = this.pos.clone().sub(lp);
     if(!this.map && this._anchorDir && relLp.length() - LEIBNIZ.R < 22000){
       const sub = relLp.clone().normalize();
-      /* ⚠️ Die Schwelle MUSS mit der Höhe schrumpfen. `shapeTerrain` legt den
+      /* ⚠️ Die Schwelle MUSS mit der Höhe schrumpfen. Der ANKER legt den
          ANKER auf y = 0 und zeichnet alles Gelände relativ dazu – die Physik
          (und jeder Autopilot) messen dagegen die Höhe über der KUGEL. Beides
          stimmt nur überein, solange der Anker unter dem Schiff sitzt. Mit den
@@ -20365,7 +20904,7 @@ const Flight = {
          +400 m Sichtversatz steckt das Schiff da längst im Hang. Genau das
          "je nach Landeplatz zündet der Burn zu spät".
          Mit 30 % der Höhe ist der Anker unter 3 km Höhe immer näher als 900 m
-         – also innerhalb der ebenen Zone von `shapeTerrain`, der sichtbare
+         – also innerhalb der ebenen Zone der Kachelkugel, der sichtbare
          Boden unter dem Schiff liegt dann exakt auf der Kugel.
          Kosten: der teure Fall ist die Küste (~40 ms, Küstentabelle), aber
          dort geht `terrainH` ohnehin gegen 0 (Berge wachsen mit dem Abstand
@@ -21240,6 +21779,54 @@ const Flight = {
     // Bahnbänder: Breite in Bildschirmpixeln, also braucht der Shader das
     // Fensterformat (CSS-Pixel – das Pixelverhältnis kürzt sich heraus).
     TRAJ_U.uHalfRes.value.set(w/2, h/2);
+    /* ---- Kachelkugel: Anker und Teilungstiefe nachführen ----------------
+       (s. makePlanetChunks; MUSS nach der Kamera stehen – die Teilung hängt
+       an ihrer Position.)
+       ⚠️⚠️ Der ANKER ist der Punkt, an dem die Physik »Boden« sagt: unter dem
+       Schiff, solange die Bodenszene mitläuft – und sonst unter dem BOOSTER,
+       wenn der gerade landet. Ohne den zweiten Fall setzt er auf echtem
+       Relief auf, während sein Autopilot (wie das Schiff) mit |pos| = R
+       rechnet: Landing Zone und Mechazilla-Turm lägen dann im Hang, und der
+       Booster verschwände beim Aufsetzen im Boden.
+       ⚠️ ZWEI Blickpunkte: Die Booster-PiP rendert dieselbe Szene aus einer
+       ganz anderen Ecke – ohne sie landet der Booster im Fenster auf
+       Grundstufen-Dreiecken. */
+    if(this.planetChunks){
+      const P = this.chunkMat.userData.pU;
+      // Seegrund nur absenken, solange die Meeresscheibe darüber liegt
+      P.uSeaI.value = this.groundGroup.visible ? 1 : 0;
+      const bo = this.booster;
+      let bd = null;
+      if(alt > 22000 && bo && bo.pos && !bo.doneT){
+        bd = bo.pos.clone().sub(lp);
+        /* ⚠️ NUR über LAND umsetzen. Über Wasser braucht der Booster keine
+           ebene Fläche (er landet auf dem Droneship-Deck oder wassert), und
+           der Anker würde solange die RAMPE entflachen – deren Plattform
+           liegt auf R und stünde dann bis zu h0 tief im Hügel. Gemessen mit
+           Booster 30 km östlich der eq-Rampe: Rampengelände R + 48,8 m. */
+        if(bd.lengthSq() > 1){
+          bd.normalize();
+          /* ⚠️ …und nur, wenn er WEIT vom bisherigen Anker niedergeht. Bei
+             RTLS und Mechazilla-Catch landet er neben der Rampe, also mitten
+             in der ohnehin ebenen Zone – der Anker müsste dafür gar nicht
+             umziehen, und jeder Meter Umzug kippt die RAMPE aus der Ebene
+             (gemessen bei 2 km Versatz: Rampengelände R + 10,8 m). */
+          if(landH(bd.x, bd.y, bd.z, TERRAIN_OCT_LOCAL) <= 0 ||
+             !this._anchorDir || bd.distanceTo(this._anchorDir)*LEIBNIZ.R < 6000) bd = null;
+        } else bd = null;
+      }
+      if(bd){
+        if(!this._chunkAnchor || bd.distanceTo(this._chunkAnchor)*LEIBNIZ.R > 400)
+          this.setChunkAnchor(bd);
+      } else if(this._anchorDir && this._chunkAnchor &&
+                this._chunkAnchor.distanceTo(this._anchorDir) > 1e-7){
+        this.setChunkAnchor(this._anchorDir);      // zurück unter das Schiff
+      }
+      const off = this.pos.clone().sub(lp);
+      const vs = [this.camera.position.clone().add(off)];
+      if(bo && bo.pos && this.pipCam) vs.push(bo.pos.clone().sub(lp));
+      this.planetChunks.update(vs, Settings.q.chunkMs);
+    }
     this.setViewUniforms(this.camera, h);   // Meer & Wolken auf die Hauptkamera
     this.renderScene(w, h);
     this.renderNavball(w, h);
@@ -21346,7 +21933,9 @@ const Flight = {
     if(this.rocketGroup) cast(this.rocketGroup);
     if(this.padGroup){ cast(this.padGroup); recv(this.padGroup); }
     if(this.droneMesh){ cast(this.droneMesh); recv(this.droneMesh); }
-    if(this.groundPlane) this.groundPlane.receiveShadow = true;
+    // Das Gelände empfängt Schatten über die Kachelkugel – `bakeNode` setzt
+    // `receiveShadow` an jeder Kachel, sie teilen sich EIN Material und damit
+    // EIN Shader-Programm.
     if(this.groundBeach) this.groundBeach.receiveShadow = true;
   },
   /* Pro Frame: Fenster der Schattenkamera an die Raketenlänge anpassen und

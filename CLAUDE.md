@@ -35,6 +35,14 @@ Screen `#options` (Hauptmenü »⚙️ Optionen«, im VAB **und im FLUG** der �
 von `renderOptions()`. Vier Regler: **Grafik** (niedrig/mittel/hoch), **Musik**, **Geräusche**,
 **📳 Kamera-Wackeln** – dazu die Karte **⌨️ Tastenbelegung** (`KEYMAP` → `renderKeymap()`).
 
+### Regler der Kachelkugel (`chunkD` / `chunkK` / `chunkMs`)
+Reine FEINHEITS-Regler: Die Kachelkugel (s. eigener Abschnitt) ersetzt auf JEDER
+Stufe die alte Geländescheibe, nur der Scheitelabstand unter dem Schiff und die Zahl
+gleichzeitig gezeichneter Kacheln ändern sich – Tiefe 7/8/9 = 153/77/38 m,
+Teilungsabstand 1,1/1,5/1,9, Backbudget 2,5/3,5/5 ms je Bild. Auch »Niedrig« liegt
+damit über der alten Scheibe (deren Ringe lagen bei 4 km Abstand schon 574 m
+auseinander). Kosten der Kacheln gemessen: Rampe 1,2 / 2,3 / 4,5 ms.
+
 ### ⚠️⚠️ Was NUR auf »Hoch« läuft (`bloom` / `flightShadow`, August 2026)
 Die Stufe ist der Grund, warum es teure Effekte überhaupt geben darf: **»Niedrig« und
 »Mittel« rendern die Flugszene weiterhin Pixel für Pixel wie vorher.** Wer hier etwas
@@ -327,6 +335,7 @@ worden.
 2. `leibnizDisc()` – die Scheibe der 2D-Universum-Karte (orthografisch, einmal gebacken; `drawPlanetSurface` macht nur noch `drawImage`, es wird pro Frame gezeichnet!)
 3. `buildShoreTable(pad)` – die **Küstenlinie der Bodenszene**
 4. `_padLonAt(lat)` – die Längengrade der Rampen
+5. `makePlanetChunks` – die **Kachelkugel**, also die gesamte sichtbare Oberfläche von der Rampe bis zum Orbit (Oktaven an die Teilungstiefe gekoppelt, `oct = clamp(d+4, 5, TERRAIN_OCT_LOCAL)`)
 
 Damit ist der Strand vor der Rampe wirklich derselbe Kontinentrand wie aus dem Orbit; vorher waren das zwei unabhängige Generatoren und der Planet »sprang« beim Aufstieg sichtbar um.
 - **Persistenz 0,5 ist kein Zufall:** bei Lakunarität 2 lenkt damit JEDE Oktave die Küste um denselben Bruchteil ihrer Wellenlänge aus (~5 %) – genau das macht eine Küste fraktal statt lineal-gerade. Ändert man sie, wird die Küste entweder glatt oder zerfranst.
@@ -338,18 +347,25 @@ Damit ist der Strand vor der Rampe wirklich derselbe Kontinentrand wie aus dem O
 `landH` sagt nur WO Land ist; wie es AUSSIEHT kommt aus `terrainH(x,y,z,oct,lh?)` → **Meter über Meeresspiegel** (0 auf Wasser und an jeder Küste), Mittel ~1400 m, max ~3450 m (`TERRAIN_MAX_H` 3400).
 - `_tRidge` = ridged multifractal (`1−|2n−1|`, quadriert, Oktaven mit der bisherigen Höhe gewichtet) → scharfe GRATE statt runder Hügel. **Startfrequenz 8 = ~470-km-Gebirgszüge**; mit 2,6 gab es global nur ein paar riesige Wölbungen und die Bodenszene sah aus wie eine gewellte Wiese.
 - Oktaven an die Verwendung gekoppelt wie bei `landH`: Textur (oct 8) → 6 Ridge-Oktaven ≈ 15-km-Grate, Bodenszene (oct 12) → 9 ≈ 1,8-km-Grate.
-- ⚠️⚠️ **Berge wachsen mit dem Abstand von der KÜSTE** (`inland = lh/0.036`, dann smoothstep). Nicht nur geologisch plausibel – es hält vor allem ALLE Rampen und jede Wasserung flach, und **das ist Pflicht: die Physik kennt nur die Kugel** (`alt = |pos| − R`). Gemessen: Rampen h₀ = 0–6 m, Silhouette vom LMG-Startplatz 7,6°, vom Äquator-Raumhafen 2,9°, Polarstation 1,4°. Der Nenner ist der wichtigste Regler – größer = breitere Küstenebene = flacherer Horizont.
+- ⚠️⚠️ **Berge wachsen mit dem Abstand von der KÜSTE** (`inland = lh/0.036`, dann smoothstep). Nicht nur geologisch plausibel – es hält vor allem ALLE Rampen und jede Wasserung flach, und **das ist Pflicht: die Physik kennt nur die Kugel** (`alt = |pos| − R`). Gemessen (10.8.2026, nach dem Umzug der eq-Rampe): Rampen h₀ = 6,4 m (LMG) / 48,7 m (Äquator) / 5,8 m (Polar), Silhouette vom LMG-Startplatz 7,6°, vom Äquator-Raumhafen 2,9°, Polarstation 1,4°. Der Nenner ist der wichtigste Regler – größer = breitere Küstenebene = flacherer Horizont.
 - `forestMask(x,y,z,h?,lh?)`: Fleckenrauschen × Höhenband (Baumgrenze `TREE_LINE` 1500 m) × Breitenmaske (ab ~66° nichts mehr). ⚠️ **Frequenz 70 = Waldgröße ~54 km.** Mit 11 (330-km-Zellen) ist eine ganze Weltgegend entweder komplett Wald oder komplett kahl – an den Rampen kam dann gar kein Baum vor.
 - ⚠️ **`lh` durchreichen, wo es schon bekannt ist!** `landH` (8–12 Oktaven) ist der teuerste Teil; die Textur rechnete ihn sonst pro Texel dreimal (Farbe/Höhe/Wald) → 700 statt 410 ms. Die Textur macht deshalb Durchgang 1 = `landH` voll auflösen in `lhBuf`, Durchgang 2 = Relief+Wald nur auf LAND und nur halb aufgelöst, Durchgang 3 = Schummerung, Durchgang 4 = Farbe.
 - **Schummerung (Hillshading)** aus dem Höhengradienten (Licht aus Nordwest) – der eigentliche Grund, warum der Planet aus dem Orbit plastisch aussieht. ⚠️ Nur ±30 %: die Textur ist ALBEDO, das Sonnenlicht kommt in der Szene noch dazu; mit ±60 % brannten alle besonnten Hänge zu weißen Flecken aus.
 - Landfarben nach HÖHE (Tiefland-Grün/Wald → Fels → Firn/Schnee) in `makeBodyTexture` UND `leibnizDisc` UND den Scheitelfarben der Bodenszene – dreimal dieselbe Rampe, sonst zeigt die 2D-Karte einen anderen Planeten als das Fenster.
 
-### Bodenszene: Geländescheibe statt flacher Kreis
-`terrainGeometry()` = Ringscheibe r 40 km, **Ringradien quadratisch** (innen ~90 m, außen ~2,4 km Abstand) = LOD ohne Extraaufwand; 128×44 ≈ 11 000 Dreiecke. `Flight.shapeTerrain(up,east,north)` (in `reanchorGround`) hebt die Scheitel auf `terrainH` und schreibt die Scheitelfarben; ~2 ms.
-- ⚠️ **Höhe RELATIV ZUM ANKER** (`h − h0`): der Anker liegt immer unter dem Schiff, gelandet wird bei `|pos| = R`. Ohne das schwebt die Rakete überm Tal oder steckt im Hang.
-- ⚠️ Zusätzlich blendet `smoothstep(dist, 900, 4200)` das Relief im Nahbereich aus → die Landefläche ist immer eben. An der Küste kostet das nichts, weil `terrainH` dort ohnehin gegen 0 geht.
+### Bodenszene (⚠️ die 40-km-Geländescheibe gibt es seit dem 10.8.2026 NICHT MEHR)
+Das LAND trägt seither die **Kachelkugel** (s. »Chunked-LOD-Kugel« weiter unten):
+EINE Fläche von der Rampe bis zum Orbit. `terrainGeometry()` und
+`Flight.shapeTerrain()` sind ersatzlos entfallen, `Flight.groundPlane` gibt es
+nicht mehr. In `groundGroup` hängt nur noch, was wirklich am ANKER klebt: Meer,
+Strand und Wald. Die Höhe der gezeichneten Fläche liefert weiterhin
+`Flight.terrainMeshH(e,n)` (jetzt über die Kacheln).
+- ⚠️ Die beiden Regeln von damals gelten unverändert, nur macht sie jetzt der
+  Vertex-Shader statt des Backens: **Höhe relativ zum ANKER** (`h − h0`) und
+  **Nahbereich flach** (`smoothstep(dist, 900, 4200)`). Warum das dort besser
+  aufgehoben ist, steht bei `chunkDisp`.
 - ⚠️⚠️ **Die Luftperspektive muss mit der HÖHE dünner werden** (`Flight.hazeScale(alt)`,
-  skaliert `groundHaze.k` UND `oceanU.uHaze`). Beide Konstanten waren fest verdrahtet, also
+  skaliert `uGHazeK` der Kugel UND `oceanU.uHaze`; das frühere eigene `groundHaze` am Scheibenmaterial ist mit der Scheibe entfallen). Beide Konstanten waren fest verdrahtet, also
   so stark wie am Meeresspiegel – aus 12 km Höhe ersoff damit die ganze Landschaft in
   weißem Brei, obwohl dort 88 % der Atmosphäre schon UNTER dem Schiff liegen. Gerechnet
   wird der MITTLERE Dichtefaktor entlang eines Sehstrahls von der Kamerahöhe h bis zum
@@ -398,27 +414,28 @@ Damit ist der Strand vor der Rampe wirklich derselbe Kontinentrand wie aus dem O
     Krümmung per Parabel-Fit): 2 km Meer 76–103 km **0,64 px** · 9 km Meer 76–103 km **2,8 px** ·
     15,5 km Meer 77–104 km **4,4 px** · 17 km Kugel 137–152 km **0,55 px** · 30 km Kugel
     186–210 km **0,54 px**. Vorher: 9,5 px Abweichung mit sichtbarem Knick.
-  - ⚠️⚠️ **WAS NOCH OFFEN IST:** Unter 16 km bildet weiterhin die MEERESSCHEIBE den Horizont
-    (76–103 km), darüber die Kugel (137–152 km) – der Sprung der Horizont-ENTFERNUNG beim
-    16-km-Wechsel bleibt also, er ist nur nicht mehr von einem 8,7-km-Höhenversatz begleitet.
-    Zwei Gründe: (a) die Scheibe reicht ab ~9 km Höhe nicht mehr bis zur echten Kimm
-    (bei 15,5 km sind das 104 gegen 136 km), (b) die grobe `SphereGeometry(R, 128, 64)` sackt
-    an ihrer Silhouette um bis zu **180 m** durch und liegt damit UNTER der korrekt gekrümmten
-    Scheibe – die Kugel kommt gar nicht zum Vorschein (Raycast: oberhalb der Kimm trifft der
-    Strahl die Kugel nicht mehr, das Meer schon).
-    ⚠️ Die alte Notiz »NICHT die Tessellierung« galt für den KNICK (128 gegen 320 Segmente
-    änderten 9,5 → 9,1 px) und stimmt dafür weiterhin. Für die verbleibende Naht ist die
-    Tessellierung sehr wohl mitverantwortlich – das war vorher nur vom 8,7-km-Versatz
-    überdeckt. Die saubere Lösung ist eine **Chunked-LOD-Kugel** (Cube-Sphere mit prozeduraler
-    Verfeinerung aus `terrainH`), die Geländescheibe UND grobe Kugel ersetzt; sie betrifft den
-    Ozean-Shader mit und ist ein eigenes großes Stück Arbeit.
+  - ⚠️⚠️ **DIESER PUNKT IST ERLEDIGT (10.8.2026, dritte Iteration):** Die Naht am
+    16-km-Wechsel ist weg, weil es keinen Wechsel mehr gibt – die **Chunked-LOD-Kugel**
+    (s. eigener Abschnitt) trägt Nah- und Fernbereich. Damals stand hier, die Scheibe
+    reiche ab ~9 km nicht mehr bis zur Kimm und die grobe `SphereGeometry(R,128,64)`
+    sacke an ihrer Silhouette um 180 m durch. Beides stimmte; die 180 m sind
+    nachgemessen worden (**−25 bis −173 m**), die Scheibe ist ersetzt.
+    ⚠️ **Die Tabelle darüber ist mit einem RAYCAST gemessen und in den Meer-Zeilen
+    irreführend.** Ein Raycaster sieht den Ozean-Vertex-Shader nicht und trifft die
+    ungekrümmte CPU-Geometrie – daher »Meer 76–103 km«. Nachgemessen mit dem
+    JS-Zwilling `seaHeight` liegt die GEZEICHNETE Meeresscheibe bei +1,3 m über der
+    Kugel (20 und 40 km Ost), während ein Raycast dort +334 bzw. +1 333 m sieht. Wer
+    den Horizont misst, darf nicht raycasten, sondern muss die Oberfläche abtasten und
+    den größten Höhenwinkel suchen.
+    ⚠️ Die alte Notiz »NICHT die Tessellierung« galt für den KNICK (128 gegen 320
+    Segmente änderten 9,5 → 9,1 px) und stimmt dafür weiterhin.
 - ⚠️ **Eine echte Überblendung der Bodenszene wurde PROBIERT und wieder verworfen.** Sobald
   Wiese/Sand/Meer `transparent` werden, wandern sie in three.js' sortierten Durchgang und die
   Szene zeichnet sich intern anders zusammen – gemessen: schon bei Deckkraft 0,99 änderte
   sich das Bild um Mittel 71 von 255 (gegen 14,2 für den KOMPLETTEN Wechsel auf die Kugel).
   Explizites `renderOrder` hat es nicht geheilt. Wer es nochmal versucht, braucht einen
   eigenen Blend-Pass, keine `transparent`-Flags.
-- **Luftperspektive** (`Flight.groundHaze`, via `onBeforeCompile` NUR in dieses Material injiziert – `scene.fog` wäre fatal, die Szene reicht über 1e10 m): ohne sie hat ein Gipfel in 30 km dieselbe Farbe wie die Wiese vor den Füßen und die Landschaft wirkt flach, obwohl die Geometrie stimmt. ⚠️ Entfernung zur KAMERA (`length(mvPosition.xyz)`), nicht zum Anker – sonst liegt beim Blick aus 5 km Höhe auch der Boden direkt unter dem Schiff im vollen 40-km-Dunst. Farbe = `uHorizonCol` des Meeres, damit ferne Berge und ferne See im selben Dunst verschwinden.
+- **Luftperspektive** (heute `uGHaze`/`uGHazeK` in `planetMaterial`, also EINE Formel für Nah- und Fernbereich; früher zusätzlich `Flight.groundHaze` am Scheibenmaterial – `scene.fog` wäre fatal, die Szene reicht über 1e10 m): ohne sie hat ein Gipfel in 30 km dieselbe Farbe wie die Wiese vor den Füßen und die Landschaft wirkt flach, obwohl die Geometrie stimmt. ⚠️ Entfernung zur KAMERA (`length(mvPosition.xyz)`), nicht zum Anker – sonst liegt beim Blick aus 5 km Höhe auch der Boden direkt unter dem Schiff im vollen 40-km-Dunst. Farbe = `uHorizonCol` des Meeres, damit ferne Berge und ferne See im selben Dunst verschwinden.
 - **Bäume** setzt jetzt `Flight.placeTrees` bei jedem Verankern neu (max. 420 Instanzen, `count` kappen!): Position nur wo `forestMask ≥ 0,30`, Höhe = Geländehöhe.
   - ⚠️⚠️ **Die Höhe kommt aus `Flight.terrainMeshH(ost, nord)`, NICHT aus `terrainH`.** `terrainH`
     ist die analytische Funktion, gezeichnet wird aber die Ringscheibe – und deren Dreiecke sind
@@ -436,6 +453,88 @@ Damit ist der Strand vor der Rampe wirklich derselbe Kontinentrand wie aus dem O
     »Küste«). `placeTrees` benutzte dieselbe Zahl für die Abtastung und fürs Setzen – Höhe UND
     Waldmaske wurden also am **Nordspiegelbild** des Baumes genommen. Deshalb heißt die Variable
     jetzt `nn` (Nord) und gepflanzt wird bei `-nn`. Kostet nichts: 1,6 ms je Aufruf. Damit stehen an der **Polarstation 0 Bäume** – das fällt aus dem Terrainmodell, ist kein Sonderfall. Die Polar-Tönung des Bodens kommt ebenfalls aus den Scheitelfarben (Breitengrad des ANKERS), nicht mehr aus der Rampen-ID.
+
+### ⚠️⚠️ Chunked-LOD-Kugel: EINE Oberfläche (`makePlanetChunks` / `chunkDisp`)
+Seit dem 10.8.2026 trägt Leibniz' Oberfläche ein **Cube-Sphere-Quadtree**: sechs
+Würfelseiten, jede Kachel ein 49×49-Gitter, auf `terrainH` gehoben. Sie ersetzt
+BEIDES – die alte 40-km-Geländescheibe und die grobe `SphereGeometry(R,128,64)`.
+Es gibt damit keinen Umschaltpunkt mehr zwischen Bodennähe und Orbit.
+- **Warum überhaupt:** Die grobe Kugel ist ein Vielflach, ihre Flächen hängen
+  zwischen den Ecken durch (gemessen **−25 bis −173 m** unter R). Der Horizont war
+  darüber ein 128-Eck, und jenseits von 40 km gab es überhaupt kein Relief –
+  Gebirge am Horizont waren gemalte Textur. A/B über offenem Wasser (LMG-Rampe,
+  19 Bildspalten, 20° Blickfeld, Restfehler nach Parabel-Fit):
+  9 km **3,47 → 0,10 px** · 13 km 2,62 → 0,10 · 15,5 km 2,35 → 0,12 · 17 km
+  1,88 → 0,13 · 22 km 1,67 → 0,13 · 30 km **1,75 → 0,16 px**; die Entfernung
+  streute ±8…15 km um √(2Rh) und liegt jetzt ±1…2 km darauf. Kein Sprung bei 16 km.
+- ⚠️⚠️ **Der Restfehler nach Parabel-Fit ist über LAND kein Qualitätsmaß mehr** –
+  dort ist der Horizont jetzt echtes Gebirge (bei 30 km Höhe Gipfel von 959–3 427 m
+  in 195–234 km; die Theorie erlaubt mit 3 427 m genau 253,8 km). Gemessen wird über
+  WASSER.
+- ⚠️⚠️ **PHYSIK-VERTRAG: Die ebene Landefläche macht der VERTEX-SHADER**
+  (`chunkDisp` ist sein JS-Zwilling – laufen sie auseinander, schweben die Bäume
+  wieder). Genau dadurch ist eine Kachel ANKERUNABHÄNGIG: Sie wird nie neu gebacken,
+  wenn der Anker umzieht. `reanchorGround` schreibt nur noch einen Uniform
+  (`Flight.setChunkAnchor`), wo vorher 4–71 ms Geometriearbeit standen – und die
+  Kacheln überleben im Cache über Flüge hinweg. Verifiziert (Abweichung des
+  gezeichneten Bodens unter dem Schiff von der Kugel): LMG **−0,003 m** · Äquator
+  **+0,017 m** · Polar **−0,010 m**; im Abstieg ab 3 km Höhe ≤ 0,03 m.
+- ⚠️ Der Ankerpunkt liegt auf der OBERFLÄCHE (`R + h0`), nicht auf R: Der Shader
+  misst den räumlichen Abstand, auf einem 3 400-m-Gipfel wäre der Scheitel über dem
+  Anker sonst 3 400 m »weit weg« und bekäme gar keine ebene Zone.
+- ⚠️ `uFlatI` bleibt **auf 1**. Die ebene Zone mit der Höhe auszublenden wäre falsch:
+  Der BOOSTER landet, während das Schiff im Orbit steht, und sein Autopilot rechnet
+  genauso mit |pos| = R.
+- ⚠️ **Der Anker wandert unter den BOOSTER** – aber nur, wenn der über LAND niedergeht
+  UND weiter als 6 km vom bisherigen Anker. Sonst kippt die RAMPE aus der Ebene
+  (gemessen bei 2 km Versatz: Rampengelände R + 10,8 m, bei einem Droneship-Anflug
+  30 km östlich R + 48,8 m). Über Wasser braucht der Booster keine ebene Fläche.
+- ⚠️⚠️ **N und CHUNK_SPLIT gehören zusammen:** Der Bildfehler hängt am PRODUKT N·K.
+  Große Kacheln mit kleinem K zeichnen dasselbe Bild wie kleine mit großem, bei einem
+  Viertel der Draw-Calls. Gemessen an der Rampe: 32/2,4 → 253 Kacheln und +7,1 ms;
+  **48/1,6 → 63 Kacheln und +1,6 ms** bei gleicher Scheiteldichte.
+- ⚠️⚠️ **Vor dem Teilen die Kimm prüfen** (`culled`), nicht erst beim Zeichnen: Bei
+  »Abstand < Kachelgröße·K« ist das für die 235-km-Grundkacheln ein Radius von 755 km
+  – mehr als der Planet groß ist. Ohne diese Prüfung verfeinerte die Kugel auch ihre
+  abgewandte Hälfte: gemessen **672 gezeichnete Kacheln** (1,4 Mio. Dreiecke).
+  Reichweite = Kimm(Kamerahöhe) + Kimm(`hMax` DIESER Kachel) + 400 m; ein
+  3 400-m-Gipfel steht noch 64 km hinter der Kimm im Bild, ein Ozean nicht.
+- ⚠️⚠️ **`prime` muss die Kette unter dem Schiff ERZWINGEN** (`ensureUnder`, inklusive
+  der drei Geschwister je Stufe – fehlt eines, zeichnet `visit` wieder die Elternkachel).
+  Ein normaler Durchlauf verfeinert nur EINE Stufe: Die Kachel unter der Rampe blieb
+  auf Tiefe 2 stehen und der Boden lag **14,8 m** neben der Kugel, bis nach ~12 Bildern
+  Tiefe 9 erreicht war.
+- ⚠️⚠️ **Im Nahfeld entscheidet die KACHEL über Land/Wasser, nicht `uAux`.** Der
+  Ozean-Zweig des Kugel-Shaders liest `pLand` aus einer 2048er-Karte mit 1,84 km je
+  Texel; an den Rampen liegt das Land nur knapp über dem Meeresspiegel (lh ≈ 0,0013),
+  und die grobe Karte macht daraus stellenweise Wasser – **die Wiese um den
+  LMG-Startplatz war türkis**. Jede Kachel backt deshalb ihren eigenen Küstenabstand
+  `sd = lh/|∇lh|` (Meter, + = Land) nach `aHB.z`, im Nahfeld gilt
+  `smoothstep(-30, 30, vSd)`. Danach `pLand = max(pLand, cN)`, sonst spiegelt die Wiese
+  wie Wasser (Rauheit und Bump hängen ebenfalls an pLand).
+- ⚠️ **Die Nahfeld-Blende `uNear` = 18 → 45 km ist gemessen.** Die alte Scheibe trug
+  ihre Gras-Kachel (364 m, unverändert) bis 40 km. Mit einem kurzen Übergang
+  (2,6 → 17 km) lag aus 9 km Höhe schon der halbe Vordergrund in der 1,84-km-Textur
+  und das Bild wurde sichtbar fahler.
+- ⚠️ **Scheitel RELATIV zum Kachelursprung** in den float32-Puffer (bei 600 km löst er
+  nur 7 cm auf); `aObj` trägt den echten Objektraum-Punkt für alles, was der
+  Oberflächen-Shader braucht. Ein gemeinsamer Indexpuffer für alle Kacheln; Höhenfeld
+  mit **Halo von einer Zelle** (sonst hat jede Kachelgrenze eine Beleuchtungsnaht).
+  Schürzenring gegen LOD-Spalten, Tiefe gedeckelt auf 400 m.
+- **Der OZEAN ist bewusst NICHT mitgewandert** (Gerstner-Wellen, Küstentabelle, vier
+  Anti-Flimmer-Regeln, Blick von unten hängen an der ankerfesten Scheibe). Die Kacheln
+  liefern ihm nur den Seegrund.
+- **Grafikstufen:** `chunkD` (Tiefe: 7/8/9 = 153/77/38 m Scheitelabstand), `chunkK`
+  (Teilungsabstand 1,1/1,5/1,9 – der eigentliche Kostenregler) und `chunkMs`
+  (Backbudget je Bild 2,5/3,5/5 ms). Kosten gemessen (1280×820, interleaved A/B mit
+  `gl.readPixels`-Sync): Rampe **1,2 / 2,3 / 4,5 ms**, 9 km 2,8 / 3,0 / 5,0 ms, Orbit
+  0,1 / 0,1 / 0,3 ms. Flugstart 398 ms beim ERSTEN Flug einer Sitzung, danach
+  189–245 ms (Cache-Deckel 200 Kacheln ≈ 35 MB).
+- `Flight.leibnizMesh` bleibt als **Rückfall-Kugel** stehen, 4 000 m unter R
+  (`CHUNK_BACKDROP` = TERRAIN_MAX_H + 600, damit keine Kachel sie durchstößt). Sie
+  füllt jedes Loch mit Planet statt Weltraum und trägt weiterhin Uniforms, Position und
+  das Polarlicht. ⚠️ Sie teilt sich `pU` mit dem Kachel-Material – sonst setzt
+  `setViewUniforms` nur einer von beiden Kamera und Dunst.
 
 ## Himmel: Rayleigh- + Mie-Streuung (`SKY_FRAG` + JS-Zwilling `skyRadiance`)
 Vorher war der Himmel EINE Farbe von Nachtschwarz nach Tagblau – deshalb gab es nie eine Morgen-/Abendröte (ein Sonnenuntergang IST ein Farbverlauf über den Himmel). Jetzt echte Einfachstreuung auf einer Himmelskuppel: `L = (β_R·ph_R + β_M·ph_M)/(β_R+β_M) · (1−e^(−τ_Blick)) · e^(−τ_Sonne)`, Rayleigh ∝ 1/λ⁴ (β_blau ≈ 5,7× β_rot), Mie mit Henyey-Greenstein g = 0,76 (weißer Hof um die Sonne). Am Horizont laufen ~38 Luftmassen → Blau ist weggefressen, Rot überlebt.
@@ -1176,15 +1275,15 @@ Plattform 8×8 und Crawlerway 30×3), `makeScorchTex` (Brandfleck), `makePadWall
     Dauerbrand leer und das ganze Bild milchig-weiß – man sah weder Rampe noch Rakete. Jetzt
     1 + 2,2·Intensität, kürzere Lebensdauer (1,2–2,4 s), kleinere Sprites, und am Boden nur EIN
     Düsen-Partikel je Frame statt drei. Gemessen: `frame()` an der Rampe 0,53 ms.
-- **Küste:** ALLE Rampen liegen am Meer – `Flight.groundGroup` (Basis **X=Ost/Y=hoch/Z=SÜD** via `makeBasis`; ⚠️ {Ost,hoch,Nord} wäre LINKSHÄNDIG = Spiegelmatrix → setFromRotationMatrix kippt die Rampe! Gilt auch für `padGroup`; Mesh-Koordinaten: +Z=Süd, LZ bei z=−260, Mechazilla bei z=+34) enthält `groundPlane` (Land), `groundBeach` (Sand ab ~1 km Ost), `groundSea` (Ozean ab ~1,5 km Ost – Küste liegt bewusst NAH an den Rampen, Meerblick!) und `seaPatch`. Baum-Sperrzone Richtung Strand: ex < 700. ⚠️ Der Sand wird unter Wasser weggeschnitten (`beachClipU`) und der Seegrund abgesenkt – warum, steht im Ozean-Abschnitt unter »Fünfte Flimmer-Ursache«.
+- **Küste:** ALLE Rampen liegen am Meer – `Flight.groundGroup` (Basis **X=Ost/Y=hoch/Z=SÜD** via `makeBasis`; ⚠️ {Ost,hoch,Nord} wäre LINKSHÄNDIG = Spiegelmatrix → setFromRotationMatrix kippt die Rampe! Gilt auch für `padGroup`; Mesh-Koordinaten: +Z=Süd, LZ bei z=−260, Mechazilla bei z=+34) enthält `groundBeach` (Sand ab ~1 km Ost; das LAND kommt aus der Kachelkugel und hängt am Planeten, nicht am Anker), `groundSea` (Ozean ab ~1,5 km Ost – Küste liegt bewusst NAH an den Rampen, Meerblick!) und `seaPatch`. Baum-Sperrzone Richtung Strand: ex < 700. ⚠️ Der Sand wird unter Wasser weggeschnitten (`beachClipU`) und der Seegrund abgesenkt – warum, steht im Ozean-Abschnitt unter »Fünfte Flimmer-Ursache«.
 - **⚠️ Die Bodenszene folgt dem SCHIFF, nicht der Rampe** (`Flight.reanchorGround(dir, key)`). Vorher hing sie starr am Startplatz: wer nach einem Wiedereintritt 1000 km entfernt wasserte, sah nur die nackte Planetenkugel – ein flaches türkises Nichts. `frame()` verankert neu, sobald der Bodenpunkt weiter als `max(700, min(12000, alt·0,30))` vom Anker weg ist und alt < 22 km. Drei Ausprägungen (`Flight.groundMode`), aus `landH` bestimmt:
-  - ⚠️⚠️ **Die Schwelle MUSS mit der Höhe schrumpfen** – das war die zweite Hälfte des »Bellyflop crasht je nach Landeplatz«-Bugs. `shapeTerrain` legt den ANKER auf y = 0 und zeichnet alles Relief relativ dazu; Physik und Autopiloten messen dagegen die Höhe über der KUGEL. Beides stimmt nur überein, solange der Anker unter dem Schiff sitzt. Mit den alten festen 12 km lag er in hügeligem Gelände im Median **220 m**, im 90. Perzentil **700 m**, im Extremfall **2 km** daneben (gemessen über 300 Zufallspaare auf Land mit Relief). Worst Case verifiziert: Anker im Tal (604 m), Schiff 11 km weiter auf einem Grat (2350 m) → das Starship tauchte schon bei **1743 m** in den sichtbaren Hang, der Flip zündete planmäßig erst bei 240 m über der Kugel = **1,5 km im Berg**. Genau das sah wie »Landing Burn zu spät« aus. Mit 30 % der Höhe ist der Anker unter 3 km Höhe immer näher als 900 m, also **innerhalb der ebenen Zone von `shapeTerrain`** – der sichtbare Boden unter dem Schiff liegt dann exakt auf der Kugel (Raycast gegen das echte Mesh: 243 m bei HUD-Höhe 240 m, vorher 0 Treffer = Schiff unter der Oberfläche).
+  - ⚠️⚠️ **Die Schwelle MUSS mit der Höhe schrumpfen** – das war die zweite Hälfte des »Bellyflop crasht je nach Landeplatz«-Bugs. Der ANKER liegt auf y = 0 und alles Relief wird relativ dazu gezeichnet; Physik und Autopiloten messen dagegen die Höhe über der KUGEL. Beides stimmt nur überein, solange der Anker unter dem Schiff sitzt. Mit den alten festen 12 km lag er in hügeligem Gelände im Median **220 m**, im 90. Perzentil **700 m**, im Extremfall **2 km** daneben (gemessen über 300 Zufallspaare auf Land mit Relief). Worst Case verifiziert: Anker im Tal (604 m), Schiff 11 km weiter auf einem Grat (2350 m) → das Starship tauchte schon bei **1743 m** in den sichtbaren Hang, der Flip zündete planmäßig erst bei 240 m über der Kugel = **1,5 km im Berg**. Genau das sah wie »Landing Burn zu spät« aus. Mit 30 % der Höhe ist der Anker unter 3 km Höhe immer näher als 900 m, also **innerhalb der ebenen Zone der Kachelkugel** – der sichtbare Boden unter dem Schiff liegt dann exakt auf der Kugel (Raycast gegen das echte Mesh: 243 m bei HUD-Höhe 240 m, vorher 0 Treffer = Schiff unter der Oberfläche).
   - Kosten der engeren Schwelle: 5 statt 2 Neu-Verankerungen pro Wiedereintritt, **31 ms für den ganzen Abstieg** (Binnenland ~4 ms pro Stück, offener Ozean ~0). Der teure Fall ist die Küste (~40 ms, Küstentabelle) – aber dort geht `terrainH` ohnehin gegen 0, weil Berge mit dem Abstand vom Ufer wachsen. Der Fehler war also genau dort groß, wo das Nachführen billig ist.
   - `"coast"` – Küste in ±26 km: Layout wie an der Rampe. ⚠️ Die Basis wird so gedreht, dass **Osten seewärts** zeigt (aus dem Terrain-Gradienten) – nur dann ist die Uferlinie eine Funktion von Nord und die Tabellen-Parametrisierung überhaupt gültig. An der Rampe (`key` beginnt mit `"pad:"`) bleibt die geografische Basis stehen, das garantiert schon die Längengrad-Suche.
   - `"opensea"` – offener Ozean: `groundSea` wird zur schlichten 85-km-Scheibe **um den Anker**, `seaPatch` mittig unters Schiff, `uOrigin` = (0,0), Uniform `uOpenSea = 1` (dShore konstant 20 km → keine Brandung, kein Flachwasser). Wiese/Strand/Bäume aus.
   - `"inland"` – Binnenland: nur Wiese, Meer aus.
     - ⚠️⚠️ **Der Sandstrand gehört AUSSCHLIESSLICH zur Küste.** Er hing bis August 2026 mit
-      an derselben Zeile wie die Wiese (`groundPlane.visible = groundBeach.visible = (mode
+      an derselben Zeile wie die (damals noch vorhandene) Wiese (`groundPlane.visible = groundBeach.visible = (mode
       === "inland")`). Folge: Im Binnenland lag die komplette 40-km-Sandscheibe – noch aus
       dem letzten Küsten-Anker, flach auf y = 2 und ohne `beachClipU` ungeschnitten – über
       der Wiese. Das ergab eine **riesige gelbe Wüste mit ausgefranstem Rand** überall dort,
@@ -1226,7 +1325,7 @@ Plattform 8×8 und Crawlerway 30×3), `makeScorchTex` (Brandfleck), `makePadWall
   4. `fp` wird aus `vFlat` (UNverschobene Ebene) gerechnet – aus der verschobenen springt es an jeder Quad-Kante und das Patch-Gitter wird sichtbar.
 - ⚠️⚠️ **Fünfte Flimmer-Ursache, aber KEIN Shader-Problem: Tiefenstreit Strand ↔ Fern-Meer.** Symptom: aus 10–20 km Höhe „grieselt" die Wasserfläche und das Muster wandert beim Kameraschwenk. Ursache: `groundBeach` (y=2) und `groundSea` (y=4) sind zwei fast deckungsgleiche 40-km-**Fächer**scheiben (`CircleGeometry`, 4000 Segmente = bis zu 40 km lange Dreiecke) – so grob interpoliert trennt der Log-Z-Puffer 2 m Höhenunterschied nicht mehr.
   - Gemessen (16 km Höhe, Blick auf die Küste, Hochfrequenz-Rauschen im Bild): `depthTest` des Meeres aus → Artefakt weg (⇒ Tiefe, nicht Optik) · erst **~100 m** Höhenabstand beruhigen es · **`polygonOffset` wirkt GAR NICHT**, weil three bei Log-Z `gl_FragDepth` schreibt und die GPU den Offset dann ignoriert · das fein tesselierte Terrain daneben zickt NICHT ⇒ es sind wirklich die Riesendreiecke.
-  - Lösung zweiteilig: (1) `beachClipU` / `BEACH_CLIP` = 60 – der Sand wird im Fragment-Shader ab 60 m **seewärts der Wasserkante verworfen** (`onBeforeCompile` + `SHORE_GLSL`, Uniform ist zugleich der Saum in Metern, 0 = aus; nur im `"coast"`-Modus aktiv). Unter dem opaken Meer war er ohnehin unsichtbar, jetzt spart es zusätzlich Füllrate. (2) `shapeTerrain` **senkt den Seegrund um 120 m ab** (`smoothstep(shoreDist, 40, 600)`) – ebenfalls unsichtbar, beendet aber denselben Streit zwischen Terrain und Meeresscheibe.
+  - Lösung zweiteilig: (1) `beachClipU` / `BEACH_CLIP` = 60 – der Sand wird im Fragment-Shader ab 60 m **seewärts der Wasserkante verworfen** (`onBeforeCompile` + `SHORE_GLSL`, Uniform ist zugleich der Saum in Metern, 0 = aus; nur im `"coast"`-Modus aktiv). Unter dem opaken Meer war er ohnehin unsichtbar, jetzt spart es zusätzlich Füllrate. (2) der Seegrund wird um 120 m **abgesenkt** – ebenfalls unsichtbar, beendet aber denselben Streit zwischen Terrain und Meeresscheibe. ⚠️ Seit der Kachelkugel macht das `CHUNK_SEA_D` im Vertex-Shader, und zwar mit zwei Abschaltungen: mit dem Ankerabstand (`uSeaF`) und ganz, sobald die Meeresscheibe gar nicht gezeichnet wird (`uSeaI`) – sonst versänke ein downrange wassernder Booster sichtbar darin.
   - Ergebnis: Rauschmaß **19,99 → 3,12** (Untergrenze der Szene 1,35), sichtbarer Strand ändert sich um 0,6 %, von der Rampe und aus 3 km Höhe pixelidentisch.
 - ⚠️ **uTime-Wrap bei `OCEAN_T`=1200 s ist exakt nahtlos**: `makeSwellWaves()` rundet k so, dass ω=√(g·k) ein ganzzahliges Vielfaches von 2π/T ist, alle Kaskaden-Drifts sind n/T, die Brandungsfrequenz ist 286·2π/T. Ohne das springt das Meer bei Zeitraffer auf der Rampe im Sekundentakt.
 - Polar-Tönung über `uDeepCol`/`uShallowCol`/`uChop` + `seaHorizonBase` in `start()`. 60 fps, 1 Draw-Call pro Mesh, ~75k Dreiecke Patch.
