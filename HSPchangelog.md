@@ -837,3 +837,225 @@ noch angedockt aus · Starship rettet Verschollene.
 | Doppeltes `spawnLostCrew` / `migrateGame` | keine Doppelgänger |
 | Starship-Docking + Modul-Einbau | angedockt nach 62 s, `modLab` löst angedockt aus |
 | Konsole (frischer Tab, alle Screens) | fehlerfrei |
+
+---
+
+## 2026-08-10 – Grafik: Bloom & Flug-Schatten auf »Hoch«, gekrümmter Horizont
+
+Alles in `index.html`. Wunsch Simon nach einer Brainstorming-Runde über CesiumJS
+(verworfen: Cesium lädt Worker/Assets per fetch nach und ist damit im
+Doppelklick-Betrieb tot, es ist auf die Erde und auf gekachelte Daten gebaut, und
+es bringt eine eigene Engine mit – die gesamte Shader-Bildsprache müsste weg).
+Stattdessen drei gezielte Eingriffe am eigenen Renderer.
+
+### 1. Bloom (`Bloom` / `BLOOM_*`) – NUR Grafikstufe »Hoch«
+
+Neuer Block direkt vor `const Flight`. Sonne, Abgasstrahl, Plasma, Polarlicht,
+Kometenschweif und der Sonnenglanz auf dem Meer hörten an ihrer Silhouette hart
+auf; der Lichthof, der in Linse und Auge entsteht, fehlte.
+
+**Warum das jetzt geht, obwohl Postprocessing für Schulrechner verworfen wurde:**
+Es gibt inzwischen die GRAFIKSTUFEN. »Niedrig« und »Mittel« rendern weiterhin
+Pixel für Pixel wie vorher – nur `high` bezahlt den Effekt. Neue Preset-Felder:
+`bloom` (bool) und `flightShadow` (px).
+
+Aufbau (7 Fullscreen-Pässe, kein EffectComposer – der liegt in three unter
+examples/js und ist im lokalen UMD-Build gar nicht enthalten):
+
+1. Szene → `rtScene`
+2. Schwelle + Viertelung → `rtA`
+3. feine Stufe 1/4: `rtA` -H-> `rtB` -V-> `rtA`
+4. weite Stufe 1/8: `rtA` -H-> `rtC` -V-> `rtD`
+5. Composite (`base + strength*(0.62*fein + 0.38*weit)`) → Bildschirm
+
+- ⚠️⚠️ **LDR-Bloom, kein HDR.** Float-Renderziele brauchen auf WebGL1
+  Extensions, die auf Schulrechnern fehlen können (dieselbe Überlegung wie bei der
+  bewusst 16-bittigen Küstentextur). Geschwellt wird das fertige 8-Bit-Bild mit
+  weichem Knie. Alle »nicht heller als X, sonst brennt es aus«-Deckel behalten
+  damit ihren Sinn.
+- ⚠️⚠️ **MSAA:** Ein normales Renderziel hat keins. Auf WebGL2 deshalb
+  `WebGLMultisampleRenderTarget` (samples 4); nur auf einem reinen
+  WebGL1-Treiber fällt die Kantenglättung weg. `Bloom.msaa` sagt, was es wurde.
+- ⚠️ Reihenfolge: Composite ZUERST, dann `renderNavball`. Der Navball ist ein
+  INSTRUMENT und darf nicht glühen. Das Composite-Viereck schreibt keine Tiefe,
+  sonst findet `clearDepth()` im Navball-Ausschnitt eine volle Maske vor.
+- ⚠️ In der KARTE ist Bloom aus – Ap/Pe-Marker und die dünnen Bahnbänder sollen
+  scharf ablesbar bleiben (dieselbe Überlegung wie beim Kamerawackeln).
+- Neue Klammer `Flight.renderScene(w,h)`: EINE Stelle für »Szene zeichnen«, weil
+  `savePhoto` im Klick-Handler neu rendern muss. Ohne sie bekäme das PNG kein Bloom.
+
+**Zwei Fehler beim Bau, beide gemessen gefunden – für HSP zum Nachbauen wichtig:**
+
+- ⚠️⚠️ **Uniforms gehören IN den ShaderMaterial-Konstruktor.** three merkt sich
+  das uniform-OBJEKT beim ersten Compile in den materialProperties; ein
+  `mat.uniforms = {...}` danach wird still ignoriert, die Sampler bleiben
+  ungebunden. Symptom: `rtScene` Mittel 206, alle Bloom-Ziele exakt 0.
+- ⚠️⚠️ **`src` und `dst` eines Blur-Halbschritts dürfen NIE dasselbe Ziel sein.**
+  Der erste Wurf blurte rtA→rtB horizontal und dann rtB→rtB vertikal – in WebGL
+  undefiniert, der Treiber liefert Schwarz (und meldet »Feedback loop formed
+  between Framebuffer and active Texture«). Die Kette steht deshalb jetzt
+  ausgeschrieben in `render()` statt hinter einem Helfer mit vier gleich
+  aussehenden Argumenten.
+
+**Schwelle ist GEMESSEN, nicht geschätzt** (`thresh` 0,82 · `strength` 0,80 ·
+`knee` 0,20). Der erste Wurf stand auf 0,62 – und weil Leibniz' Taghimmel
+großflächig heller ist, glühte er komplett mit: reinweiße Pixel 4,9 % → 11,5 %.
+Histogramm der Aufstiegsszene (Anteil des Bildes über der Schwelle):
+
+| Schwelle | 0,62 | 0,70 | 0,80 | 0,86 | 0,90 |
+|---|---|---|---|---|---|
+| Anteil über Schwelle | 36 % | 29 % | 22 % | 16 % | 8,6 % |
+| Zunahme reinweiß (Stärke 0,85) | +3,6 pp | +3,6 pp | +0,8 pp | +0,6 pp | +0,4 pp |
+
+Der Himmel sitzt als Klumpen bei Luminanz 0,50–0,56, die wirklich hellen Dinge im
+obersten Sechzehntel. Die Schwelle MUSS also über den Himmel.
+Verifiziert per Differenzbild: Der Lichthof sitzt am beleuchteten Rumpf, der
+schwarze Hintergrund bekommt exakt 0 (max. Zugewinn +224 an der hellsten Kante).
+
+**Kosten gemessen** (1668×1428, GPU-Sync per `readPixels`, Median aus 3×25 Frames):
+Orbitszene 0,36 ms ohne → 1,81 ms mit = **+1,45 ms**. `gl.finish()` taugt dafür
+NICHT (misst nur die CPU-Abgabe: es kamen 0,15 ms heraus), und die Bildrate ist
+vsync-gedeckelt – beides führt in die Irre.
+
+### 2. Schatten in der Flugszene (`setFlightShadows` / `updateFlightShadow`)
+
+Die Montagehalle hatte seit jeher Schatten, die Flugszene nicht – und das fehlte
+genau dort am meisten, wo man am längsten hinsieht: auf der Rampe. Ohne
+Schlagschatten steht die Rakete nicht auf dem Beton, sie schwebt darüber.
+Nur `Settings.q.flightShadow > 0`, also nur »Hoch« (2048 px, PCFSoftShadowMap).
+
+- ⚠️⚠️ **Die Lichtposition MUSS kurz sein.** `sunLight` stand auf
+  `groundSunDir · 1e7`. Für die BELEUCHTUNG ist das egal (ein DirectionalLight
+  benutzt nur die Richtung, kein Pixel ändert sich), für den SCHATTEN nicht:
+  Dessen Kamera sitzt auf der Lichtposition, und bei 1e7 m löst float32 gerade
+  noch ganze Meter auf. Neue Konstante `SHADOW_SUN_DIST = 2500`; dieselbe
+  Überlegung wie in der Halle, wo die Position auf 900 normiert wird.
+- ⚠️⚠️ **`light.castShadow` wird NIE mitten im Flug umgeschaltet.** Die Zahl der
+  schattenwerfenden Lichter steckt im Programm-Schlüssel von three: 1→0 übersetzt
+  sämtliche Materialien der Szene neu. Stattdessen bleibt das Licht Werfer und der
+  PASS wird über `renderer.shadowMap.autoUpdate` abgeschaltet, solange weder
+  Gelände noch Rampe sichtbar sind. Verifiziert: Orbit und Karte `autoUpdate`
+  false, Rampe true.
+- ⚠️ Fenster ±`clamp(max(H·0,85, 130), 130, 460)`, also an die Raketenlänge
+  gekoppelt (2048 px auf ±130 = 0,13 m je Texel). Die SEITENlänge muss nur die
+  WERFER fassen: Ein senkrechter Stapel belegt quer zur Lichtrichtung H·cos(Höhe),
+  und sein Schlagschatten liegt in derselben Projektion – tiefe Sonne braucht
+  KEIN breiteres Fenster. Die far-Ebene dagegen schon (der beschattete Boden liegt
+  um H/sin(Höhe) weiter am Strahl, bei 9° Sonnenstand gemessen 755 Einheiten für
+  einen 119er Stapel), deshalb pauschal +2200 Luft nach hinten – bei
+  orthografischer Projektion ist die Tiefe linear, das kostet keine Genauigkeit.
+- ⚠️ `normalBias` 0,6 statt reinem bias (Lehre aus der Halle), `bias` −0,00015.
+- ⚠️ Werfer: Rakete, Rampe, Droneship – **nicht** Flammen, Kondensstreifen und
+  Fallschirm (additive Effekte ohne Körper wären schwarze Klötze). Empfänger:
+  Gelände, Strand, Rampe, Droneship. Meer/Himmel/Wolken/Polarlicht sind eigene
+  ShaderMaterials und nehmen an three's Schattenrechnung ohnehin nicht teil.
+- ⚠️ `markShadowRoles()` muss nach JEDEM `rebuildRocket()` laufen (Stufentrennung,
+  Fairing, Aussetzen) – verifiziert: 26 Werfer vor, 6 nach der Trennung.
+- ⚠️ Der Kontaktschatten-Blob `shipBlob` ist auf »Hoch« AUS: Er wäre doppelte
+  Verdunklung und säße an der falschen Stelle (immer senkrecht unter dem Schiff,
+  der echte Schatten wandert mit der Sonne). Gleiche Regel wie `VAB.blobs`.
+
+**Kosten:** Bodenszene an der Rampe 5,36 ms mit Bloom+Schatten gegen 3,79 ms ohne
+beides; 10,1 % der Bildpixel ändern sich sichtbar.
+
+### 3. Der »unrunde Horizont« ist behoben (BUGFIX, stand als OFFEN im CLAUDE.md)
+
+**Symptom** (Bug-Report Simon, Screenshot bei 9 km): Beim Aufstieg knickt die
+Horizontlinie sichtbar ab – linke Bildhälfte Kugel in 90…121 km, rechte Hälfte
+Strand/Meer in 53…64 km.
+
+**Ursache:** Gelände-, Strand- und Meeresscheibe sind EBEN, der Planet krümmt sich
+weg. Gemessen stand der Rand des Fern-Meeres **8692 m** über der Kugel und bildete
+damit die Silhouette. Strand: 8338 m.
+
+**Fix, drei Teile:**
+
+a) **Ring-Tessellierung statt Fächer** (neue Funktion `ringDiscGeometry(R, rings,
+   segs)`, `DISC_RINGS = 8`). Strand und Fern-Meer waren `CircleGeometry` – ein
+   Mittelpunkt plus 4000 Randscheitel, mit bis zu 40 km langen Dreiecken. Damit
+   lässt sich keine Schüssel darstellen. Ringe LINEAR gestaffelt (nicht
+   quadratisch wie `terrainGeometry`): Für die Krümmung zählt gleichmäßiger
+   Abstand, der Sehnenfehler ist (Ringabstand)²/(8R) = 5,5 m bei 8 Ringen.
+
+b) **`wobbleRim` zieht jetzt alle Ringe mit** (Faktor `f0 = r/R`): Der äußerste
+   Ring landet exakt auf der Uferlinie wie beim alten Fächer, die inneren
+   skalieren proportional. Neue Parameter `bend`/`off` backen die Krümmung in die
+   Höhe (nur Strand – das Meer krümmt der Ozean-Vertex-Shader, den es sich mit dem
+   feinen `seaPatch` teilt).
+
+c) **EXAKTE Absenkung, nicht die Parabel.** Neue Funktion `sphereDrop(d2)` =
+   `R − √(R²−d²)`, EINE Quelle für Gelände, Strand und `seaHeight`; im
+   Ozean-Vertex-Shader derselbe Term ausgeschrieben.
+   ⚠️⚠️ Die naheliegende Näherung `d²/(2R)` senkt zu WENIG ab: Die Differenz
+   d⁴/(8R³) sind bei 100 km **61 m**, und damit stand der Scheibenrand immer noch
+   über der Kimm und bildete weiter die Silhouette (Raycast: oberhalb der Kimm traf
+   der Strahl die Kugel gar nicht mehr, das Meer schon). Gemessen 65 m Rest mit
+   Parabel, ~1 m mit der Wurzel.
+
+**⚠️⚠️ Warum das die Physik NICHT anfasst:** Gemessen wird ab dem ANKER, und der
+liegt immer unter dem Schiff – `sphereDrop(0) = 0`. Landefläche, Aufsetzpunkt,
+Autopiloten, Bäume und Gischt sehen unverändert dieselbe Höhe; gebogen wird nur,
+was weiter weg ist (1 km → 0,83 m · 20 km → 333 m · 40 km → 1335 m · 100 km →
+8392 m). Verifiziert: `terrainMeshH(0,0)` = 0,000, Höhe auf der Rampe = halbe
+Raketenlänge an allen drei Rampen, sanfter Hop landet sauber.
+
+**Messungen (Höhe des Scheibenrands über der Kugel):**
+
+| | vorher | nachher |
+|---|---|---|
+| Fern-Meer (Rand bei 102 km) | 8692 m | **1 m** |
+| Strand (Rand bei 100 km) | 8338 m | **58 m → ~1 m mit exaktem Term** |
+
+**Horizontform, Raycast über 19 Bildspalten, Restfehler nach Abzug der ECHTEN
+Krümmung (Parabel-Fit):**
+
+| Höhe | Horizont aus | Entfernung | theoretisch | Restfehler |
+|---|---|---|---|---|
+| 2 km | Meer | 76–103 km | 49 km | 0,64 px |
+| 9 km | Meer | 76–103 km | 104 km | 2,8 px |
+| 15,5 km | Meer | 77–104 km | 136 km | 4,4 px |
+| 17 km | Kugel | 137–152 km | 143 km | 0,55 px |
+| 30 km | Kugel | 186–210 km | 190 km | 0,54 px |
+
+Zum Vergleich stand vorher im CLAUDE.md: Abweichung von der Ausgleichsgeraden
+9,5 px, mit sichtbarem Knick zwischen den Bildhälften. Der Knick ist weg.
+
+**Kosten: keine messbaren.** A/B im selben Bild, Median aus 3×25 Frames:
+Fächer 4,808 ms · 8 Ringe 4,788 ms · 4 Ringe 4,756 ms. Die 112 000 zusätzlichen
+Dreiecke kosten −0,02 ms, also nichts – die Bodenszene ist füllraten-, nicht
+vertexgebunden. (Eine frühere Messung von +1,4 ms war ein Artefakt geänderten
+Szenenzustands zwischen den Läufen.)
+
+**⚠️ Noch OFFEN – was der Fix NICHT löst:** Unter 16 km bildet weiterhin die
+Meeresscheibe den Horizont (bei 76–103 km), darüber die Kugel (137–152 km). Die
+Scheibe reicht ab ~9 km Höhe nicht mehr bis zur echten Kimm, und die grobe
+`SphereGeometry(R, 128, 64)` sackt an ihrer Silhouette um bis zu 180 m durch – die
+Kugel liegt dort also UNTER der korrekt gekrümmten Scheibe und kommt nicht zum
+Vorschein. Der Sprung der Horizontentfernung beim 16-km-Wechsel bleibt damit
+bestehen; er ist nur nicht mehr von einem 8,7-km-Höhenversatz begleitet. Die
+saubere Lösung dafür ist eine Chunked-LOD-Kugel (Cube-Sphere mit prozeduraler
+Verfeinerung aus `terrainH`), die Geländescheibe UND grobe Kugel ersetzt – ein
+eigenes, großes Stück Arbeit, das den Ozean-Shader mit betrifft.
+
+### 4. Kleinkram
+
+- ⚠️ **Zum zweiten Mal in die dokumentierte Falle getreten:** Ein Backtick in
+  einem GLSL-KOMMENTAR im Ozean-Vertex-Shader beendet das JS-Template-Literal.
+  Symptom: `SyntaxError: Unexpected identifier 'vXw'`, weißer Bildschirm. Steht
+  seit dem Ozean-Rewrite im CLAUDE.md – gilt auch für Kommentare.
+- `applyGraphics` gibt die Bloom-Renderziele beim Herunterschalten wirklich frei
+  (`Bloom.dispose()`, bei dpr 2 auf 1440p rund 40 MB) und ruft
+  `Flight.setFlightShadows()`.
+
+### Regression geprüft
+
+| Test | Ergebnis |
+|---|---|
+| Alle drei Rampen starten | coast, Höhe = halbe Raketenlänge, `terrainMeshH(0,0)` = 0 |
+| Bäume LMG / eq / polar | 330 / 420 / **0** (unverändert) |
+| Bodenmodi inland / opensea | Sichtbarkeiten korrekt, opensea 85-km-Scheibe mit 8 Ringen |
+| Sanfter Hop mit Regler | landet sauber, kein Crash |
+| Wasser-Erkennung + `seaHeight` | 20 km Ost: −329 m gegen erwartete −333 m Absenkung |
+| Stufentrennung | Schattenwerfer 26 → 6, Flammen bleiben ausgenommen |
+| Orbit / Karte | Schattenpass aus, Bloom in der Karte aus |
+| Konsole (frischer Tab) | fehlerfrei |

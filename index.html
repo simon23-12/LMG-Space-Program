@@ -629,13 +629,20 @@ const V3 = (x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
    gehören zum RECHNER. Die Kinder tauschen Spielstände als Datei aus –
    sonst erbt der lahme Schulrechner die "Hoch"-Einstellung vom Gaming-PC.
    ================================================================= */
+/* `shadow` = Schattenkarte der MONTAGEHALLE, `flightShadow` = die der
+   FLUGSZENE (Rakete wirft auf Rampe und Gelände, s. Flight.setFlightShadows),
+   `bloom` = Lichthöfe um helle Dinge (s. `Bloom`). Die beiden letzten gibt es
+   bewusst NUR auf »Hoch«: Sie kosten zusammen gemessen ~2 ms je Bild, und
+   genau dafür ist die Stufe da. »Niedrig« und »Mittel« rendern die Flugszene
+   weiterhin Pixel für Pixel wie vorher. */
 const GFX_PRESETS = {
-  low: {name:"Niedrig", dpr:1,    shadow:0,    trees:110,
+  low: {name:"Niedrig", dpr:1,    shadow:0,    trees:110, flightShadow:0,    bloom:false,
         info:"Für ältere Schulrechner: keine Schatten, einfache Auflösung."},
-  mid: {name:"Mittel",  dpr:1.4,  shadow:1024, trees:260,
+  mid: {name:"Mittel",  dpr:1.4,  shadow:1024, trees:260, flightShadow:0,    bloom:false,
         info:"Empfohlen: Schatten in der Montagehalle, scharfes Bild."},
-  high:{name:"Hoch",    dpr:2,    shadow:2048, trees:420,
-        info:"Für kräftige Rechner: weiche Schatten überall, volle Schärfe."}
+  high:{name:"Hoch",    dpr:2,    shadow:2048, trees:420, flightShadow:2048, bloom:true,
+        info:"Für kräftige Rechner: Schatten auch im Flug, Lichthöfe um Flamme "+
+             "und Sonne, volle Schärfe."}
 };
 const Settings = {
   /* ⚠️ `shake` ist bewusst ein EIGENER Regler und kein Teil der Grafikstufe:
@@ -802,11 +809,12 @@ function applyGraphics(){
                   typeof CFD!=="undefined" && CFD.renderer]){
     if(r) r.setPixelRatio(pr);
   }
-  /* Schatten live umschalten – NUR in der Montagehalle.
-     ⚠️ Die Flugszene hat (noch) keine Schattenwerfer. Dort `shadowMap.enabled`
-     mitzuschalten bringt kein einziges Pixel, erzwingt aber einen kompletten
-     Shader-Neubau der ganzen Szene – samt Ozean-, Himmels- und Wolken-Shader.
-     Das wäre bei jedem Klick im Optionen-Menü ein spürbarer Hänger. */
+  /* Schatten der Montagehalle live umschalten. Die FLUGSZENE hat seit
+     August 2026 eigene (nur auf »Hoch«) – die schaltet `setFlightShadows`
+     ein paar Zeilen weiter unten, nach derselben Regel: `shadowMap.enabled`
+     nur bei echter Änderung anfassen, denn es erzwingt einen kompletten
+     Shader-Neubau der Szene. Beim Klick im Optionen-Menü ist der kurze
+     Hänger in Ordnung, in jedem Frame wäre er es nicht. */
   const vr = (typeof VAB!=="undefined") && VAB.renderer;
   if(vr && VAB.scene){
     const want = sm > 0;
@@ -817,6 +825,14 @@ function applyGraphics(){
     }
   }
   if(typeof VAB!=="undefined" && VAB.setShadowRes) VAB.setShadowRes(sm);
+  /* Bloom (nur »Hoch«, s. `Bloom`): beim Herunterschalten die Renderziele
+     wirklich freigeben. Bei dpr 2 auf einem 1440p-Schirm hängen daran gut
+     40 MB VRAM – genau auf dem Rechner, der gerade gesagt hat, dass er
+     weniger möchte. Beim Hochschalten legt `Bloom.ensure` sie im nächsten
+     Frame von selbst wieder an. */
+  if(typeof Bloom !== "undefined" && !Bloom.enabled()) Bloom.dispose();
+  /* Schatten in der FLUGSZENE – ebenfalls nur »Hoch«, s. Flight.setFlightShadows. */
+  if(typeof Flight!=="undefined" && Flight.setFlightShadows) Flight.setFlightShadows();
   // Bäume: sofort neu setzen, wenn eine Bodenszene steht – sonst würde die
   // Stufe erst beim nächsten Verankern wirken und der Regler sähe kaputt aus.
   if(typeof Flight!=="undefined" && Flight.treeTrunks){
@@ -8568,17 +8584,83 @@ function terrainGeometry(){
   return g;
 }
 const SHORE_SEGS = 4000;
+/* =================================================================
+   RING-SCHEIBE für Strand und Fern-Meer (`ringDiscGeometry`)
+   -----------------------------------------------------------------
+   Beide waren `CircleGeometry` – also FÄCHER aus einem Mittelpunkt und
+   4000 Randscheiteln, mit bis zu 40 km langen Dreiecken. Damit lässt
+   sich keine Schüssel darstellen, und genau das brauchen sie: Die
+   Scheiben sind eben, der Planet krümmt sich weg, ihr Rand stand
+   deshalb bei 83 km Ost fast 6 km über der Oberfläche und bildete den
+   abgeknickten »unrunden Horizont« (s. Ozean-Vertex-Shader).
+   Jetzt Ringe wie bei `terrainGeometry`, aber LINEAR gestaffelt statt
+   quadratisch: Für die Krümmung zählt der gleichmäßige Abstand, nicht
+   Detail in der Mitte. Der Fehler zwischen zwei Ringen ist die
+   Pfeilhöhe (Ringabstand)²/(8R) – bei 8 Ringen auf 41 km sind das
+   3,5 m auf 40 km Entfernung, also weit unter einem Pixel.
+   ⚠️ Die UVs bleiben die von `CircleGeometry` (x/2R+0.5), damit die
+   Sandkachel unverändert weiterläuft. */
+const DISC_RINGS = 8;
+/* Wie weit liegt die Kugeloberfläche bei waagerechtem Abstand d unter der
+   Tangentialebene durch den Anker? EINE Quelle für Gelände, Strand, Meer
+   (JS-Seite) – der Ozean-Vertex-Shader hat denselben Term ausgeschrieben.
+   ⚠️ EXAKT `R − √(R²−d²)`, nicht die Näherung `d²/(2R)`: Die Parabel senkt
+   zu wenig ab (Differenz d⁴/(8R³)), und bei 100 km sind das 61 m – genug,
+   dass der Scheibenrand weiterhin über der Kimm stand und die Silhouette
+   bildete, statt die Kugel dahinter durchzulassen. `d2` ist d². */
+function sphereDrop(d2){
+  const R = LEIBNIZ.R;
+  return R - Math.sqrt(Math.max(0, R*R - d2));
+}
+function ringDiscGeometry(R, rings, segs){
+  const pos = [], uv = [], idx = [];
+  pos.push(0, 0, 0); uv.push(0.5, 0.5);
+  for(let ring=1; ring<=rings; ring++){
+    const r = R*ring/rings;
+    for(let s=0; s<segs; s++){
+      const a = s/segs*2*Math.PI;
+      const x = Math.cos(a)*r, y = Math.sin(a)*r;
+      pos.push(x, y, 0);
+      uv.push(x/(2*R) + 0.5, y/(2*R) + 0.5);
+    }
+  }
+  for(let s=0; s<segs; s++) idx.push(0, 1 + s, 1 + (s+1)%segs);
+  for(let ring=1; ring<rings; ring++){
+    const a0 = 1 + (ring-1)*segs, b0 = 1 + ring*segs;
+    for(let s=0; s<segs; s++){
+      const s1 = (s+1)%segs;
+      idx.push(a0+s, b0+s, b0+s1);
+      idx.push(a0+s, b0+s1, a0+s1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 /* Wie weit reicht die Sandscheibe unter Wasser weiter? (s. `beachClipU`)
    Das Fern-Meer endet 30 m VOR der Wasserkante, den Rest malt der feine
    Küsten-Patch – 60 m Sicherheitssaum decken beides ab, ohne dass unnötig
    viel Sand unter der Meeresscheibe liegt und mit ihr um die Tiefe streitet. */
 const BEACH_CLIP = 60;
-function wobbleRim(geo, R, wob, extra){
+/* `bend` = Krümmung in die Höhe backen (Strand). Das Fern-Meer bekommt sie
+   im Ozean-Vertex-Shader, weil der feine `seaPatch` dieselbe Formel braucht
+   und beide Meshes sich EINEN Shader teilen – zweimal angewandt wäre sie
+   doppelt. Gemessen wird ab dem ANKER, also von der Stelle unter dem Schiff:
+   `off` ist der Ost/Nord-Versatz des Scheibenmittelpunkts dorthin. */
+function wobbleRim(geo, R, wob, extra, bend, off){
   const p = geo.attributes.position;
   extra = extra || 0;
+  const ox = off ? off[0] : 0, oy = off ? off[1] : 0;
   for(let i=0;i<p.count;i++){
     const x = p.getX(i), y = p.getY(i), r = Math.hypot(x, y);
-    if(r < 1) continue;                        // Mittelpunkt der Fächer-Geometrie
+    if(r < 1){
+      // Mittelpunkt: kein Radius zum Skalieren, aber die Krümmung gilt auch hier
+      if(bend) p.setZ(i, -sphereDrop(ox*ox + oy*oy));
+      continue;
+    }
     /* Gesucht ist der Radius ρ des Scheitels mit
            ρ = R + wob(nord) + extra,   nord = y·ρ/r
        ⚠️ Die Wobble-Phase hängt von der VERSCHOBENEN Nord-Koordinate ab (so
@@ -8603,10 +8685,23 @@ function wobbleRim(geo, R, wob, extra){
       const m = 0.5*(lo + hi);
       if(m - R - wob(y*m/r) - extra < 0) lo = m; else hi = m;
     }
-    const f = 0.5*(lo + hi)/r;
-    p.setXY(i, x*f, y*f);
+    /* ⚠️ Bei der RING-Scheibe wird jeder Ring mit demselben Faktor
+       mitgezogen (`f0` = sein Anteil am vollen Radius): Der äußerste Ring
+       landet exakt auf der Uferlinie wie beim alten Fächer, die inneren
+       Ringe skalieren proportional mit. Die Scheibe bleibt damit
+       sternförmig und lückenlos, und der Rand liegt Punkt für Punkt dort,
+       wo er vorher lag. */
+    const f0 = r/R;
+    const f = f0 * 0.5*(lo + hi)/r;
+    const nx = x*f, ny = y*f;
+    p.setXY(i, nx, ny);
+    if(bend){
+      const e = nx + ox, n = ny + oy;
+      p.setZ(i, -sphereDrop(e*e + n*n));
+    }
   }
   p.needsUpdate = true;
+  geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;
 }
@@ -8724,6 +8819,31 @@ ${patch ? `
   // hinter der Uferlinie unter den Strand abtauchen (nahtloser Anschluss)
   tp.z -= max(0.0, 20.0 - dShore)*0.35;
 ` : ``}
+  /* KRÜMMUNG (August 2026) – das ist der "unrunde Horizont".
+     Die Meeres-Scheibe ist eben, der Planet kruemmt sich weg: Bei 83 km Ost
+     stand ihr Rand knapp 6 km UEBER der Oberflaeche und bildete damit die
+     Silhouette, waehrend die linke Bildhaelfte schon die Kugel zeigte – die
+     Horizontlinie knickte sichtbar ab (gemessen bei 9 km Hoehe: Kugel in
+     90…121 km gegen Strand/Meer in 53…64 km).
+     Die Scheibe wird deshalb um die Pfeilhoehe der Kugel nach unten gebogen.
+     vXw ist Ost/Nord RELATIV ZUM ANKER, und der liegt immer unter dem
+     Schiff – am Schiff ist der Term also exakt 0. Genau das macht den
+     Eingriff ungefaehrlich: Landeflaeche, Aufsetzpunkt, Autopiloten und die
+     Gischt sehen unveraendert dieselbe Hoehe, gebogen wird nur, was weiter
+     weg als ein paar hundert Meter ist (20 km -> 333 m, 40 km -> 1333 m).
+     ACHTUNG: Der JS-Zwilling Flight.seaHeight MUSS denselben Term haben,
+     sonst stimmen Unterwasser-Test und Gischt nicht mehr mit dem Bild.
+     (In diesem GLSL-Block NIEMALS Backticks benutzen – er steckt in einem
+      JS-Template-Literal und ein Backtick beendet es vorzeitig!)
+
+     EXAKTE Absenkung R - sqrt(R^2 - d^2), NICHT die Parabel d^2/(2R).
+     Die Parabel senkt zu WENIG ab: gemessen stand der Scheibenrand damit
+     bei 100 km immer noch 65 m ueber der Kugel – genug, um weiterhin die
+     Silhouette zu bilden statt die Kugel dahinter durchzulassen (Raycast:
+     oberhalb der Kimm traf der Strahl die Kugel gar nicht mehr, das Meer
+     schon). Nachgerechnet ist die Differenz d^4/(8R^3) = 61 m bei 100 km,
+     also genau der Rest. Die Wurzel kostet einen Befehl pro Scheitel. */
+  tp.z -= ${LEIBNIZ.R}.0 - sqrt(max(0.0, ${LEIBNIZ.R*LEIBNIZ.R}.0 - dot(vXw, vXw)));
   vToEye = uEye - tp;
   // ⚠️ Fürs Wellen-LOD wird die FLACHE Ebene genutzt. Aus der verschobenen
   // Fläche gerechnet, springt der Pixel-Fußabdruck an jeder Quad-Kante –
@@ -11979,6 +12099,257 @@ void main(){
   #include <logdepthbuf_fragment>
   gl_FragColor = vec4(vCol, uOp);
 }`;
+/* =================================================================
+   BLOOM  (`Bloom` / `BLOOM_*`)  – NUR auf der Grafikstufe »Hoch«
+   -----------------------------------------------------------------
+   Das Spiel hat eine Menge Dinge, die LEUCHTEN: Sonne, Abgasstrahl,
+   Plasma beim Wiedereintritt, Polarlicht, Kometenschweif, der
+   Sonnenglanz auf dem Meer, nachts die Fenster der Rampe. Ohne Bloom
+   hört jedes davon an seiner Silhouette hart auf – ein 255er-Pixel
+   neben einem 40er, und das Auge liest daraus »hell gemalt«, nicht
+   »hell«. Der Lichthof, der in echt in Linse und Auge entsteht, ist
+   das, was den Unterschied macht.
+
+   ⚠️⚠️ WARUM DAS JETZT GEHT, obwohl Postprocessing für Schulrechner
+   verworfen wurde (s. CLAUDE.md, sRGB-/ACES-Abschnitt): Es gibt seit
+   dem Optionen-Menü die GRAFIKSTUFEN. Ein teurer Effekt muss nicht
+   mehr vom schwächsten Rechner bezahlt werden – »Niedrig« und
+   »Mittel« rendern weiterhin exakt wie vorher, Pixel für Pixel.
+   Wer hier etwas ergänzt, hält sich an dieselbe Regel.
+
+   ⚠️⚠️ KEIN EffectComposer/UnrealBloomPass: Die liegen in three.js
+   unter examples/js und sind in `three.min.js` (dem lokalen UMD-Build)
+   gar nicht enthalten – nachladen ginge per file:// ohnehin nicht.
+   Also von Hand, und das ist hier auch das Richtige: UnrealBloom macht
+   fünf Mip-Stufen mit je zwei Blur-Pässen (~13 Fullscreen-Pässe), wir
+   brauchen zwei Stufen und kommen mit sieben aus.
+
+   ⚠️⚠️ LDR-BLOOM, kein HDR. Ein Float-Renderziel braucht auf WebGL1
+   Extensions, die auf Schulrechnern fehlen können (dieselbe Überlegung
+   wie bei der 16-Bit-Küstentextur, die bewusst KEINE Float-Textur ist).
+   Geschwellt wird deshalb das fertige 8-Bit-Bild ab `uThresh` mit
+   weichem Knie. Das ist der Grund, warum die vielen »nicht heller als
+   X, sonst brennt es aus«-Deckel in dieser Datei ihren Sinn behalten:
+   Was ausbrennt, ist weiterhin verloren – Bloom macht daraus nur einen
+   Hof statt einer Kante.
+
+   ⚠️⚠️ MSAA: Ein normales Renderziel hat KEINS, und ohne Gegenmaßnahme
+   wäre Bloom auf einem 1×-Bildschirm ein Tausch »Lichthöfe gegen
+   Treppchen an der Rakete«. Deshalb auf WebGL2 ein
+   `WebGLMultisampleRenderTarget`; nur auf einem reinen WebGL1-Treiber
+   fällt die Kantenglättung weg (dort wird ohnehin niemand »Hoch«
+   fahren). `Bloom.msaa` sagt, was es geworden ist.
+
+   ⚠️ Reihenfolge im Frame: Szene → Renderziel, Bloom-Pässe, Composite
+   auf den Bildschirm, und ERST DANACH der Navball (`renderNavball`)
+   und die 2D-Overlays. Der Navball ist ein INSTRUMENT und darf nicht
+   glühen – er steckt zwar im selben Renderer, aber in einem eigenen
+   Bildausschnitt nach dem Composite.
+   ⚠️ Das Composite-Viereck schreibt KEINE Tiefe (`depthWrite:false`),
+   sonst fände `clearDepth()` im Navball-Ausschnitt eine volle
+   Tiefenmaske vor.
+   ================================================================= */
+const BLOOM_QUAD_VERT = `
+precision mediump float;
+varying vec2 vUv;
+void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+/* Schwelle + Viertelung in EINEM Pass: vier bilineare Abgriffe mitteln
+   2×2 Quellpixel, danach das weiche Knie. Getrennt wäre es ein
+   zusätzlicher Fullscreen-Pass in voller Auflösung – der teuerste, den
+   es hier gäbe. */
+const BLOOM_THRESH_FRAG = `
+precision mediump float;
+uniform sampler2D tSrc;
+uniform vec2 uTexel;      // 1 / Quellauflösung
+uniform float uThresh, uKnee;
+varying vec2 vUv;
+void main(){
+  vec3 c = texture2D(tSrc, vUv + uTexel*vec2(-1.0,-1.0)).rgb
+         + texture2D(tSrc, vUv + uTexel*vec2( 1.0,-1.0)).rgb
+         + texture2D(tSrc, vUv + uTexel*vec2(-1.0, 1.0)).rgb
+         + texture2D(tSrc, vUv + uTexel*vec2( 1.0, 1.0)).rgb;
+  c *= 0.25;
+  // Helligkeit nach Wahrnehmung, nicht als Mittelwert: ein sattes Blau
+  // (0,0,1) ist dunkel, ein Gelb (1,1,0) hell – ohne Gewichtung glueht
+  // der Himmel und die Flamme nicht.
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  // weiches Knie: unterhalb der Schwelle nicht hart auf 0, sonst
+  // flackern Kanten, die zwischen zwei Frames ueber die Schwelle wandern
+  float s = max(0.0, l - uThresh + uKnee);
+  s = min(s*s/(4.0*uKnee + 1e-4), max(0.0, l - uThresh));
+  gl_FragColor = vec4(c * (s / max(l, 1e-4)), 1.0);
+}`;
+/* Separabler Gauss, 9 Abgriffe. `uDir` ist (1,0) bzw. (0,1) mal Texelbreite. */
+const BLOOM_BLUR_FRAG = `
+precision mediump float;
+uniform sampler2D tSrc;
+uniform vec2 uDir;
+varying vec2 vUv;
+void main(){
+  vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+  c += texture2D(tSrc, vUv + uDir*1.3846153846).rgb * 0.3162162162;
+  c += texture2D(tSrc, vUv - uDir*1.3846153846).rgb * 0.3162162162;
+  c += texture2D(tSrc, vUv + uDir*3.2307692308).rgb * 0.0702702703;
+  c += texture2D(tSrc, vUv - uDir*3.2307692308).rgb * 0.0702702703;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+/* Composite: Originalbild + beide Bloom-Stufen, additiv.
+   ⚠️ Die feine Stufe traegt den KERN (enger Hof direkt an der Quelle),
+   die grobe den weiten Schein. Nur die grobe waere Nebel, nur die feine
+   ein Rand. */
+const BLOOM_COMP_FRAG = `
+precision mediump float;
+uniform sampler2D tScene, tFine, tWide;
+uniform float uStrength;
+varying vec2 vUv;
+void main(){
+  vec3 base = texture2D(tScene, vUv).rgb;
+  vec3 glow = texture2D(tFine, vUv).rgb * 0.62 + texture2D(tWide, vUv).rgb * 0.38;
+  gl_FragColor = vec4(base + glow * uStrength, 1.0);
+}`;
+const Bloom = {
+  /* Nur »Hoch«. Wer die Stufe im Optionen-Menue wechselt, sieht den
+     Unterschied im naechsten Frame – es haengt nichts am Neustart. */
+  enabled(){ return !!Settings.q.bloom; },
+  rtScene:null, rtA:null, rtB:null, rtC:null, rtD:null,
+  msaa:false, _w:0, _h:0, _pr:0,
+  /* ⚠️⚠️ `thresh` ist der wichtigste Regler, und er ist GEMESSEN, nicht
+     geschätzt. Der erste Wurf stand auf 0,62 – und weil der Taghimmel von
+     Leibniz großflächig heller als das ist, glühte er komplett mit: der
+     Anteil reinweißer Pixel sprang von 4,9 % auf 11,5 %, aus Bloom wurde
+     Nebel. Histogramm der Aufstiegsszene (Anteil des Bildes über der
+     Schwelle): 0,62 → 36 % · 0,70 → 29 % · 0,80 → 22 % · 0,86 → 16 % ·
+     0,90 → 8,6 %. Der Himmel sitzt als Klumpen bei 0,50–0,56, die wirklich
+     hellen Dinge (Flamme, Sonne, Glanzlichter) liegen im obersten
+     Sechzehntel. Die Schwelle MUSS also über den Himmel, sonst leuchtet
+     das Bild statt der Lichtquelle.
+     Gemessene Zunahme reinweißer Pixel bei Stärke 0,85: 0,70 → +3,6 pp ·
+     0,80 → +0,8 pp · 0,86 → +0,6 pp · 0,90 → +0,4 pp (aber dann nur noch
+     2 % des Bildes überhaupt aufgehellt = unsichtbar). */
+  strength:0.80, thresh:0.82, knee:0.20,
+  /* Renderziele in der Groesse des Zeichenpuffers anlegen. Wird bei jeder
+     Groessenaenderung (Fenster, Grafikstufe) neu gerufen; alte Ziele
+     IMMER `dispose()`n, sonst leckt jedes Ziehen am Fensterrand VRAM. */
+  ensure(renderer, w, h){
+    const pr = renderer.getPixelRatio();
+    const W = Math.max(2, Math.floor(w*pr)), H = Math.max(2, Math.floor(h*pr));
+    if(this.rtScene && this._w === W && this._h === H) return;
+    this.dispose();
+    this._w = W; this._h = H; this._pr = pr;
+    const opt = {minFilter:THREE.LinearFilter, magFilter:THREE.LinearFilter,
+                 format:THREE.RGBAFormat, depthBuffer:true, stencilBuffer:false};
+    /* ⚠️ Multisample nur auf WebGL2 – auf WebGL1 gibt es die Klasse zwar,
+       three faellt dort aber auf ein normales Ziel zurueck und die Kanten
+       waeren hart. Lieber explizit pruefen und es auch so benennen. */
+    this.msaa = !!(renderer.capabilities && renderer.capabilities.isWebGL2 &&
+                   THREE.WebGLMultisampleRenderTarget);
+    this.rtScene = this.msaa ? new THREE.WebGLMultisampleRenderTarget(W, H, opt)
+                             : new THREE.WebGLRenderTarget(W, H, opt);
+    if(this.msaa) this.rtScene.samples = 4;
+    const half = Object.assign({}, opt, {depthBuffer:false});
+    const w4 = Math.max(2, W>>2), h4 = Math.max(2, H>>2);
+    const w8 = Math.max(2, W>>3), h8 = Math.max(2, H>>3);
+    this.rtA = new THREE.WebGLRenderTarget(w4, h4, half);   // fein, Ping
+    this.rtB = new THREE.WebGLRenderTarget(w4, h4, half);   // fein, Pong
+    this.rtC = new THREE.WebGLRenderTarget(w8, h8, half);   // weit, Ping
+    this.rtD = new THREE.WebGLRenderTarget(w8, h8, half);   // weit, Pong
+  },
+  dispose(){
+    for(const k of ["rtScene","rtA","rtB","rtC","rtD"]){
+      if(this[k]) this[k].dispose();
+      this[k] = null;
+    }
+    this._w = this._h = 0;
+  },
+  /* Fullscreen-Viereck. EINE Geometrie und EINE Mini-Szene fuer alle
+     Paesse – getauscht wird nur das Material.
+     ⚠️⚠️ Die Uniforms gehoeren IN den Konstruktor. three merkt sich das
+     uniform-OBJEKT beim ersten Compile in den materialProperties; ein
+     `mat.uniforms = {...}` danach wird stillschweigend ignoriert, die
+     Sampler bleiben ungebunden und der Pass liefert Schwarz. Gemessen:
+     rtScene Mittel 206, die Bloom-Ziele dahinter exakt 0. Werte in
+     `uniforms.x.value` zu SCHREIBEN ist dagegen genau richtig. */
+  _quad(){
+    if(this._scene) return;
+    this._scene = new THREE.Scene();
+    this._cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const g = new THREE.PlaneGeometry(2, 2);
+    const mk = (frag, uniforms)=> new THREE.ShaderMaterial({
+      vertexShader:BLOOM_QUAD_VERT, fragmentShader:frag, uniforms,
+      depthTest:false, depthWrite:false});
+    this.mThresh = mk(BLOOM_THRESH_FRAG,
+      {tSrc:{value:null}, uTexel:{value:new THREE.Vector2()},
+       uThresh:{value:this.thresh}, uKnee:{value:this.knee}});
+    this.mBlur = mk(BLOOM_BLUR_FRAG,
+      {tSrc:{value:null}, uDir:{value:new THREE.Vector2()}});
+    this.mComp = mk(BLOOM_COMP_FRAG,
+      {tScene:{value:null}, tFine:{value:null}, tWide:{value:null},
+       uStrength:{value:this.strength}});
+    this._mesh = new THREE.Mesh(g, this.mThresh);
+    this._mesh.frustumCulled = false;
+    this._scene.add(this._mesh);
+  },
+  _pass(renderer, mat, target){
+    this._mesh.material = mat;
+    renderer.setRenderTarget(target);
+    renderer.render(this._scene, this._cam);
+  },
+  /* Ein Blur-Halbschritt. ⚠️⚠️ `src` und `dst` duerfen NIE dasselbe
+     Renderziel sein: Aus einer Textur zu lesen, die im selben Pass das
+     Ziel ist, ist in WebGL undefiniert – der Treiber liefert Schwarz.
+     Genau dieser Fehler steckte im ersten Wurf (rtA→rtB horizontal,
+     dann rtB→rtB vertikal): Die Schwellenkarte war messbar in Ordnung
+     (Mittel 10,4, max 97), alles dahinter exakt 0. Deshalb steht die
+     Kette in `render()` jetzt ausgeschrieben da, statt sich hinter einem
+     Helfer mit vier gleich aussehenden Argumenten zu verstecken. */
+  _blurStep(renderer, src, dst, dx, dy){
+    const u = this.mBlur.uniforms;
+    u.tSrc.value = src.texture;
+    u.uDir.value.set(dx, dy);
+    this._pass(renderer, this.mBlur, dst);
+  },
+  /* Szene mit Bloom auf den Bildschirm. Gibt false zurueck, wenn nichts
+     getan wurde – der Aufrufer rendert dann normal. */
+  render(renderer, scene, camera, w, h){
+    if(!this.enabled()) return false;
+    this.ensure(renderer, w, h);
+    this._quad();
+    const W = this._w, H = this._h;
+    const w4 = this.rtA.width, h4 = this.rtA.height;
+    const w8 = this.rtC.width, h8 = this.rtC.height;
+    renderer.setRenderTarget(this.rtScene);
+    renderer.clear();
+    renderer.render(scene, camera);
+    // 1) Schwelle + Viertelung:  Szene -> rtA
+    const tu = this.mThresh.uniforms;
+    tu.tSrc.value = this.rtScene.texture;
+    tu.uTexel.value.set(1/W, 1/H);
+    tu.uThresh.value = this.thresh; tu.uKnee.value = this.knee;
+    this._pass(renderer, this.mThresh, this.rtA);
+    // 2) feine Stufe (1/4):  rtA -H-> rtB -V-> rtA
+    this._blurStep(renderer, this.rtA, this.rtB, 1/w4, 0);
+    this._blurStep(renderer, this.rtB, this.rtA, 0, 1/h4);
+    // 3) weite Stufe (1/8):  rtA -H-> rtC -V-> rtD
+    this._blurStep(renderer, this.rtA, this.rtC, 1/w8, 0);
+    this._blurStep(renderer, this.rtC, this.rtD, 0, 1/h8);
+    // 4) Composite auf den Bildschirm
+    const cu = this.mComp.uniforms;
+    cu.tScene.value = this.rtScene.texture;
+    cu.tFine.value  = this.rtA.texture;
+    cu.tWide.value  = this.rtD.texture;
+    cu.uStrength.value = this.strength;
+    this._pass(renderer, this.mComp, null);
+    return true;
+  }
+};
+/* Abstand, auf den die Position von `Flight.sunLight` normiert wird.
+   ⚠️ Für die BELEUCHTUNG ist der Wert bedeutungslos (ein DirectionalLight
+   benutzt nur die Richtung) – für die SCHATTENKAMERA ist er alles: Sie sitzt
+   auf der Lichtposition, und bei den früheren 1e7 m löst float32 nur noch
+   ganze Meter auf. 2500 liegt bequem außerhalb jeder Rakete (der längste
+   Stapel misst gut 300) und lässt der Tiefenauflösung der Karte Luft.
+   s. Flight.setFlightShadows */
+const SHADOW_SUN_DIST = 2500;
 const Flight = {
   renderer:null, scene:null, camera:null,
   leibnizMesh:null, montiMesh:null, cloudShell:null, atmoShell:null,
@@ -12215,7 +12586,8 @@ const Flight = {
                  " + shoreWob(vBXw.y) - length(vBXw - "+SEA_C+") > uBeachClip) discard;");
     };
     this.groundBeach = new THREE.Mesh(
-      new THREE.CircleGeometry(40000, SHORE_SEGS),   // Rand kommt in start() (pro Rampe)
+      // Rand UND Krümmung kommen in start() (pro Rampe), s. wobbleRim
+      ringDiscGeometry(40000, DISC_RINGS, SHORE_SEGS),
       beachMat);
     this.groundBeach.rotation.x = -Math.PI/2;
     this.groundBeach.position.set(41000, 2, 0);   // Strand ab ~1 km Ost – Meerblick von der Rampe!
@@ -12261,7 +12633,7 @@ const Flight = {
     // Rand kommt in start(): mit DERSELBEN Wobble-Funktion wie der Shader,
     // aber 30 m seewärts – so endet das Fern-Meer immer VOR der Uferlinie
     // und der fein aufgelöste Küsten-Patch zeichnet die Wasserkante allein.
-    this.groundSea = new THREE.Mesh(new THREE.CircleGeometry(41000, SHORE_SEGS), seaMat);
+    this.groundSea = new THREE.Mesh(ringDiscGeometry(41000, DISC_RINGS, SHORE_SEGS), seaMat);
     this.groundSea.rotation.x = -Math.PI/2;
     this.groundSea.position.set(42500, 4, 0);     // Ozean ab ~1,5 km Ost
     // Küsten-Patch: 5,0 × 7,2 km über dem Streifen 0,9–5,9 km Ost, ~23-m-Raster
@@ -13144,7 +13516,13 @@ const Flight = {
     // zählt der Abstand der UNTERKANTE vom Boden – sonst ist die Blase
     // schon beim Stehen doppelt so groß und halb durchsichtig.
     const h = Math.max(0, alt - this.height()/2);
+    /* ⚠️ Auf »Hoch« wirft die Rakete einen ECHTEN Schlagschatten (s.
+       setFlightShadows) – dann ist die Blase doppelte Verdunklung und
+       obendrein an der falschen Stelle: Sie liegt immer senkrecht unter dem
+       Schiff, der echte Schatten wandert mit dem Sonnenstand. Genau dieselbe
+       Regel wie in der Halle, wo `VAB.blobs` nur auf »Niedrig« sichtbar sind. */
     const on = !this.map && !this.crashed && this.groundGroup.visible &&
+               !Settings.q.flightShadow &&
                h < 140 && alt > -5 && this.dayLight > 0.06;
     b.visible = on;
     if(!on) return;
@@ -13468,6 +13846,9 @@ const Flight = {
     this.groundBeach.material.color.set(polar ? 0xb9c2cc : 0xd9c893);   // Kies statt Sand
     // Bodenszene an der Rampe verankern (Küste aus dem prozeduralen Terrain)
     this.reanchorGround(pd, "pad:"+this.pad.id);
+    /* Schatten neu einrichten: Rampe, Droneship und Rakete sind frisch gebaut,
+       und die Grafikstufe kann sich seit dem letzten Flug geändert haben. */
+    this.setFlightShadows();
     // Meer: Tiefen-/Flachwasserfarbe + Horizontschimmer (der Rest steckt im Shader)
     this.oceanU.uDeepCol.value.set(polar ? 0x08243c : 0x06305e);
     this.oceanU.uShallowCol.value.set(polar ? 0x4e93a4 : 0x2ba7ad);     // Polarmeer eisiger
@@ -13549,13 +13930,18 @@ const Flight = {
       this.oceanU.uOpenSea.value = 0;
       // ⚠️ FRISCHE Geometrie: wobbleRim verschiebt die Scheitel in-place,
       // ein zweiter Aufruf auf demselben Kreis addiert den Versatz auf.
-      const swap = (mesh, Rc, wob, extra)=>{
+      /* ⚠️ Ring-Scheibe statt Fächer (s. `ringDiscGeometry`): Nur mit inneren
+         Ringen lässt sich die Krümmung der Kugel darstellen. `bend` bekommt
+         allein der Strand – das Meer krümmt der Ozean-Vertex-Shader, den es
+         sich mit dem feinen `seaPatch` teilt. */
+      const swap = (mesh, Rc, wob, extra, bend, off)=>{
         const old = mesh.geometry;
-        mesh.geometry = wobbleRim(new THREE.CircleGeometry(Rc, SHORE_SEGS), Rc, wob, extra);
+        mesh.geometry = wobbleRim(ringDiscGeometry(Rc, DISC_RINGS, SHORE_SEGS),
+                                  Rc, wob, extra, bend, off);
         old.dispose();
       };
-      swap(this.groundSea,   41000, shoreWobble, -30);
-      swap(this.groundBeach, 40000, beachWobble);
+      swap(this.groundSea,   41000, shoreWobble, -30, false);
+      swap(this.groundBeach, 40000, beachWobble, 0, true, [41000, 0]);
       this.beachClipU.value = BEACH_CLIP;         // Sand unter Wasser wegschneiden
       this.groundSea.position.set(42500, 4, 0);   seaU.uOrigin.value.set(42500, 0);
       this.seaPatch.position.set(3400, 4, 0);     patU.uOrigin.value.set(3400, 0);
@@ -13569,7 +13955,11 @@ const Flight = {
         // Meer RUND UM den Anker: schlichte große Scheibe, Detail-Patch
         // mittig unter dem Schiff. Kein Land, keine Uferlinie.
         const old = this.groundSea.geometry;
-        this.groundSea.geometry = new THREE.CircleGeometry(85000, 128);
+        // ⚠️ Auch hier Ringe: Auf offener See reicht die Scheibe 85 km weit,
+        // ihr Rand stünde eben gezeichnet 6 km über der Kugel. Segmente darf
+        // sie dafür wenige haben – ohne Küste gibt es keine Uferlinie
+        // aufzulösen, die Krümmung braucht nur die Ringe.
+        this.groundSea.geometry = ringDiscGeometry(85000, DISC_RINGS, 128);
         old.dispose();
         this.groundSea.position.set(0, 4, 0);  seaU.uOrigin.value.set(0, 0);
         this.seaPatch.position.set(0, 4, 0);   patU.uOrigin.value.set(0, 0);
@@ -13627,7 +14017,12 @@ const Flight = {
       const w = THREE.MathUtils.smoothstep(dist, 900, 4200);
       const dv = at(e, n);
       const h = terrainH(dv.x, dv.y, dv.z, TERRAIN_OCT_LOCAL);
-      p.setZ(i, (h - h0)*w -
+      /* ⚠️ Krümmung: Die Scheibe ist eben, der Planet nicht. Ohne diesen Term
+         steht ihr Rand bei 40 km um 1333 m ZU HOCH und macht mit dem Meer
+         zusammen den abgeknickten Horizont (s. Ozean-Vertex-Shader). Am
+         Anker – also unter dem Schiff – ist er exakt 0, die Landefläche und
+         alles, was die Physik anfasst, bleiben damit unberührt. */
+      p.setZ(i, (h - h0)*w - sphereDrop(e*e + n*n) -
         (deepen ? 120*THREE.MathUtils.smoothstep(shoreDist(e, n), 40, 600) : 0));
       // ---- Farbe nach Höhe: dieselben Stufen wie die Kugeltextur ----
       const el = h/TERRAIN_MAX_H;
@@ -13764,6 +14159,7 @@ const Flight = {
     this.applySceneEnv();   // frische Meshes brauchen die Umgebung neu
     this.attachChute();   // offener Fallschirm überlebt Stufentrennung
     this.setLamps(this.lampsOn);   // Scheinwerfer überleben die Stufentrennung
+    this.markShadowRoles(); // ...und die frischen Meshes müssen wieder werfen
   },
   /* =================================================================
      💡 SCHEINWERFER  (Teil `lamp` · Taste [⇧L] · `setLamps`)
@@ -14028,7 +14424,7 @@ const Flight = {
     if(!gl) return;
     const host = document.getElementById("flight3d");
     this.setViewUniforms(this.camera, host.clientHeight);
-    this.renderer.render(this.scene, this.camera);
+    this.renderScene(host.clientWidth, host.clientHeight);
     const cv = document.createElement("canvas");
     cv.width = gl.width; cv.height = gl.height;
     const x = cv.getContext("2d");
@@ -17199,6 +17595,9 @@ const Flight = {
     }
     let z = lift*E + 0.35 + hh;
     if(!open) z -= Math.max(0, 20 - dS)*0.35;
+    // ⚠️ Dieselbe Krümmung wie im Vertex-Shader (s. dort) – sonst rechnet die
+    // Gischt auf einer Höhe, auf der das Wasser gar nicht mehr gezeichnet wird.
+    z -= sphereDrop(e*e + n*n);
     return 4 + z;
   },
   /* Ist die Stelle (Ost/Nord) überhaupt Wasser? */
@@ -20034,7 +20433,11 @@ const Flight = {
       ? this.groundSunDir.dot(relLp.clone().normalize()) : czSun;
     const dayL = Math.max(0, Math.min(1, czDay*1.7 + 0.12));  // Dämmerung ~06/18 Uhr
     this.dayLight = 1 - gb*(1 - dayL);                        // 1 = voller Tag
-    this.sunLight.position.copy(this.groundSunDir).multiplyScalar(1e7);
+    /* ⚠️ Länge `SHADOW_SUN_DIST` statt der früheren 1e7: Für die Beleuchtung
+       zählt bei einem DirectionalLight allein die RICHTUNG (kein Pixel ändert
+       sich), die Schattenkamera sitzt dagegen genau hier – und 1e7 m lösen in
+       float32 nur ganze Meter auf. s. setFlightShadows */
+    this.sunLight.position.copy(this.groundSunDir).multiplyScalar(SHADOW_SUN_DIST);
     this.sunLight.intensity = 1.3*(0.08 + 0.92*this.dayLight);
     // Sonnenlicht-FARBE aus derselben Streurechnung wie der Himmel: je tiefer
     // die Sonne steht, desto mehr Blau hat die Lufthülle herausgestreut, desto
@@ -20183,6 +20586,10 @@ const Flight = {
       (!this.booster.doneT || performance.now() - this.booster.doneT <= 4000));
     this.padGroup.visible = padForBooster || (!this.map && alt<25000);
     if(this.padGroup.visible) this.updatePad(alt, 1/60);
+    /* Schattenkamera nachführen – MUSS nach den beiden `visible`-Zeilen
+       stehen: Ob der Pass überhaupt läuft, hängt genau daran (s.
+       updateFlightShadow). */
+    this.updateFlightShadow(alt);
     /* ⚠️ Die Bahnlinie des GEWÄHLTEN Reiseziels leuchtet hell-lila (wie in
        KSP). Zwischen sieben gleich grauen Ellipsen war sonst nicht zu
        erkennen, welche davon die eigene Reise überhaupt meint – und das ist
@@ -20800,12 +21207,152 @@ const Flight = {
     // Fensterformat (CSS-Pixel – das Pixelverhältnis kürzt sich heraus).
     TRAJ_U.uHalfRes.value.set(w/2, h/2);
     this.setViewUniforms(this.camera, h);   // Meer & Wolken auf die Hauptkamera
-    this.renderer.render(this.scene, this.camera);
+    this.renderScene(w, h);
     this.renderNavball(w, h);
     this.drawLensflare(w, h);
     this.drawNavball();
     this.drawHUD();
     Tut.frame();
+  },
+  /* ---------- Die Szene auf den Bildschirm bringen ----------------------
+     EINE Stelle für »Szene zeichnen«, weil es zwei Aufrufer gibt: die
+     Bildschleife und `savePhoto` (das im Klick-Handler neu rendern MUSS,
+     weil der Renderer ohne `preserveDrawingBuffer` läuft). Ohne diese
+     Klammer bekäme das gespeicherte PNG kein Bloom.
+     ⚠️ In der KARTE ohne Bloom: Sie ist ein Instrument. Ap/Pe-Marker,
+     Knoten und die dünnen Bahnbänder sollen scharf ablesbar sein und
+     nicht leuchten – dieselbe Überlegung wie beim Kamerawackeln, das
+     dort ebenfalls aus ist. */
+  renderScene(w, h){
+    if(!this.map && Bloom.render(this.renderer, this.scene, this.camera, w, h)) return;
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.scene, this.camera);
+  },
+  /* =================================================================
+     SCHATTEN IN DER FLUGSZENE  (`setFlightShadows` / `updateFlightShadow`)
+     -----------------------------------------------------------------
+     Die Montagehalle hatte seit jeher Schatten, die Flugszene nicht – und
+     das fehlte genau dort am meisten, wo man am längsten hinsieht: auf der
+     Rampe. Ohne Schlagschatten steht die Rakete nicht auf dem Beton, sie
+     schwebt darüber; dasselbe beim Landen. Der Kontaktschatten-Blob
+     (`shipBlob`) war der Notbehelf dafür.
+
+     ⚠️⚠️ NUR »Hoch« (`Settings.q.flightShadow`). Auf den anderen Stufen
+     bleibt `renderer.shadowMap.enabled` aus und die Szene rendert exakt
+     wie vorher.
+
+     ⚠️⚠️ DIE LICHTPOSITION MUSS KURZ SEIN. `sunLight` stand auf
+     `groundSunDir · 1e7` – für die BELEUCHTUNG ist das egal (three
+     benutzt bei einem DirectionalLight nur die Richtung), für den
+     SCHATTEN nicht: Dessen Kamera sitzt auf der Lichtposition, und bei
+     1e7 m löst float32 gerade noch ganze Meter auf – von einer Rakete
+     mit 0,2-m-Details bliebe nichts übrig. Deshalb `SHADOW_SUN_DIST`.
+     Dieselbe Überlegung wie in der Halle, wo die Lichtposition auf 900
+     normiert wird. Die Richtung – und damit jedes beleuchtete Pixel –
+     ändert sich dadurch NICHT.
+
+     ⚠️⚠️ `light.castShadow` wird NIE mitten im Flug umgeschaltet. Die
+     Zahl der schattenwerfenden Lichter steckt im Programm-Schlüssel von
+     three: 1→0 übersetzt sämtliche Materialien der Szene neu – Planet,
+     Gelände, Rakete – und das wäre ein Ruckler bei jedem Durchqueren
+     der Höhengrenze. Stattdessen bleibt das Licht ein Schattenwerfer und
+     der PASS wird über `renderer.shadowMap.autoUpdate` abgeschaltet,
+     solange kein Boden in Sicht ist (im Orbit gibt es nichts, worauf der
+     Schatten fallen könnte). Das kostet keine Neuübersetzung.
+
+     ⚠️ Empfänger sind Gelände, Strand und Rampe. Meer, Himmel, Wolken und
+     Polarlicht sind eigene ShaderMaterials und nehmen an three's
+     Schattenrechnung ohnehin nicht teil – ein Raketenschatten auf den
+     Wellen wäre auch niemandem aufgefallen. */
+  setFlightShadows(){
+    if(!this.renderer) return;
+    const res = Settings.q.flightShadow|0, want = res > 0;
+    const rd = this.renderer;
+    if(rd.shadowMap.enabled !== want){
+      rd.shadowMap.enabled = want;
+      rd.shadowMap.type = THREE.PCFSoftShadowMap;
+      /* Einmaliger Shader-Neubau beim UMSCHALTEN im Optionen-Menü – dort
+         ist ein kurzer Hänger in Ordnung, im Flug gibt es ihn nicht. */
+      this.scene.traverse(o=>{ if(o.material){
+        (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.needsUpdate = true); } });
+    }
+    const sun = this.sunLight;
+    if(sun){
+      sun.castShadow = want;
+      if(want){
+        const s = sun.shadow;
+        if(s.mapSize.width !== res){
+          s.mapSize.set(res, res);
+          if(s.map){ s.map.dispose(); s.map = null; }   // sonst bleibt die alte Größe stehen
+        }
+        /* ⚠️ `normalBias` statt reinem bias – exakt die Lehre aus der Halle:
+           Auf einer großen, flach beleuchteten Fläche ist ein reiner bias
+           entweder zu klein (Streifen-Akne) oder hebt den Schatten sichtbar
+           von den Füßen der Rakete ab. */
+        s.normalBias = 0.6;
+        s.bias = -0.00015;
+      } else if(sun.shadow.map){
+        sun.shadow.map.dispose(); sun.shadow.map = null;   // VRAM wirklich zurückgeben
+      }
+    }
+    this.markShadowRoles();
+  },
+  /* Wer wirft, wer empfängt. Muss nach JEDEM Neubau laufen, der Meshes
+     erzeugt: `rebuildRocket` (Stufentrennung, Fairing, Aussetzen), `start`
+     (neue Rampe) und der Droneship-Aufbau. */
+  markShadowRoles(){
+    const cast = o=>{ o.traverse(c=>{ if(c.isMesh){
+      /* Flammen, Plasma, Kondensstreifen und Kartenmarker sind additive
+         Effekte ohne Körper – als Schattenwerfer wären sie schwarze
+         Klötze in der Landschaft. */
+      const n = c.name;
+      c.castShadow = !(n==="flame" || n==="bflame" || n==="trail" || n==="chuteVis");
+    } }); };
+    const recv = o=>{ o.traverse(c=>{ if(c.isMesh) c.receiveShadow = true; }); };
+    if(this.rocketGroup) cast(this.rocketGroup);
+    if(this.padGroup){ cast(this.padGroup); recv(this.padGroup); }
+    if(this.droneMesh){ cast(this.droneMesh); recv(this.droneMesh); }
+    if(this.groundPlane) this.groundPlane.receiveShadow = true;
+    if(this.groundBeach) this.groundBeach.receiveShadow = true;
+  },
+  /* Pro Frame: Fenster der Schattenkamera an die Raketenlänge anpassen und
+     den Pass abschalten, wenn ohnehin kein Boden zu sehen ist.
+     ⚠️ Das Fenster wird NUR bei echter Änderung angefasst –
+     `updateProjectionMatrix()` in jedem Frame ist unnötige Arbeit. */
+  updateFlightShadow(alt){
+    const rd = this.renderer, sun = this.sunLight;
+    if(!rd || !sun || !sun.castShadow) return;
+    /* Nur rechnen, wenn der Schatten auch irgendwo landen kann: Gelände
+       sichtbar oder Rampe im Bild (Letzteres gilt auch beim Booster-Anflug,
+       wo `alt` die Höhe des SCHIFFS ist und nichts über den Booster sagt). */
+    const useful = !this.map && !this.photo &&
+                   (this.groundGroup.visible || this.padGroup.visible);
+    rd.shadowMap.autoUpdate = useful;
+    if(!useful) return;
+    /* Das Fenster muss die ganze Rakete fassen – ein Superheavy-Stapel ist
+       über 300 Einheiten lang – und auf der Rampe zusätzlich den Turm.
+       Zu groß gewählt kostet es Auflösung: 2048 px auf ±420 sind 0,41 m
+       je Texel, auf ±140 nur 0,14 m. */
+    const H = this.height ? this.height() : 60;
+    const half = THREE.MathUtils.clamp(Math.max(H*0.85, 130), 130, 460);
+    const s = sun.shadow, c = s.camera;
+    if(Math.abs(c.right - half) > 1){
+      c.left = -half; c.right = half; c.top = half; c.bottom = -half;
+      /* ⚠️ Die SEITENlänge muss nur die WERFER fassen, nicht den Schatten:
+         Ein senkrechter Stapel der Höhe H belegt quer zur Lichtrichtung
+         H·cos(Sonnenhöhe), und sein Schlagschatten liegt in derselben
+         Projektion – ein langer Schatten bei tiefer Sonne braucht also KEIN
+         breiteres Fenster. Die far-Ebene dagegen schon: Der beschattete
+         Boden liegt um H/sin(Sonnenhöhe) WEITER am Lichtstrahl (bei 9°
+         Sonnenstand gemessen 755 Einheiten für einen 119er Stapel), und
+         hinter far ist jeder Empfänger wieder hell. Bei orthografischer
+         Projektion ist die Tiefe linear, ein großzügiges far kostet also
+         keine Genauigkeit – deshalb hier pauschal Luft nach hinten statt
+         einer Rechnung, die bei flacher Sonne gegen unendlich läuft. */
+      c.near = SHADOW_SUN_DIST - half*2.2;
+      c.far  = SHADOW_SUN_DIST + half*2.2 + 2200;
+      c.updateProjectionMatrix();
+    }
   },
   /* ---------- Die Navball-KUGEL in ihren Bildausschnitt rendern ----------
      Läuft mit dem Haupt-Renderer (kein zweiter WebGL-Kontext, s. o.):
