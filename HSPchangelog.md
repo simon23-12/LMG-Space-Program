@@ -1059,3 +1059,102 @@ eigenes, großes Stück Arbeit, das den Ozean-Shader mit betrifft.
 | Stufentrennung | Schattenwerfer 26 → 6, Flammen bleiben ausgenommen |
 | Orbit / Karte | Schattenpass aus, Bloom in der Karte aus |
 | Konsole (frischer Tab) | fehlerfrei |
+
+---
+
+## 2026-08-10 (2) – Sonne mit Bloom, Bloom im Universum-Bildschirm, Andock-Meldung
+
+### 1. Lens-Flare der Sonne (`drawLensflare`) – Vorlage war ein KSP-Bild
+
+Drei Eingriffe, alle in `drawLensflare`:
+
+- **Kern schrumpft, wenn Bloom an ist** (110·S → 66·S, dafür heller). Das ist der
+  ganze Trick: Ein Hof, den der Bloom-Pass aus einem WIRKLICH hellen Kern rechnet,
+  sieht aus wie Licht – ein von Hand gemalter Verlauf sieht aus wie ein gemalter
+  Verlauf. Auf »Niedrig«/»Mittel« bleibt der breite gemalte Kern, sonst wäre die
+  Sonne dort plötzlich winzig (`glow = !Bloom.enabled()`).
+- **NEU: warmer Schleierstreifen** (»veiling glare«) quer durchs Bild – das
+  auffälligste Merkmal der Vorlage und vorher gar nicht vorhanden. Gemacht als
+  anisotrop gestauchter Radialverlauf (`scale(1, 0.055)`); ein linearer Verlauf in
+  einem Rechteck hätte harte Kanten oben und unten. ⚠️ Sehr niedriges Alpha
+  (0,60/0,17) – additiv über den halben Bildschirm summiert sich das sonst zu
+  Milchglas.
+- **Strahlenkranz: 6 statt 8 Spikes**, unterschiedlich lang (Tabelle
+  `[Winkel, relative Länge, Breite]`) mit dominantem waagerechtem Paar, warm
+  getönt statt reinweiß. Gleich lange Strahlen lesen sich als Stern-SYMBOL, die
+  Unregelmäßigkeit lässt sie nach Optik aussehen.
+- **Blendenreflexe halbiert** (Radien und Alpha), harter »Seifenblasen«-Rand nur
+  noch an den kleinen. Sie waren mit Radien bis 140·S die auffälligsten Objekte im
+  Bild – ein Blendenreflex ist ein NEBENeffekt, sobald man ihn zuerst sieht, ist
+  er zu stark.
+
+### 2. Bloom auch im Universum-Bildschirm (`makeBloom` / `AdminCam._bloom`)
+
+⚠️⚠️ `Bloom` ist jetzt eine **FABRIK** (`function makeBloom(){ return {…}; }`,
+`const Bloom = makeBloom()`), kein Singleton mehr: Renderziele und Texturen
+gehören zu GENAU EINEM WebGL-Kontext, und Flugszene und AdminCam haben eigene
+Renderer. Ein geteiltes Objekt hätte den einen die Renderziele des anderen binden
+lassen. `AdminCam.frame()` legt sich beim ersten Bild seine eigene Instanz an;
+`applyGraphics` gibt beim Herunterschalten BEIDE frei.
+Verifiziert: eigene Instanz, eigenes Renderziel, MSAA aktiv, nach dem
+Herunterschalten beide `rtScene` null.
+
+### 3. »[I] transferiert das Modul nicht« (BUGFIX – es war die MELDUNG)
+
+**Bug-Report Simon:** Marie-Curie-Modul dabei, angedockt, [I] gedrückt – nichts
+passiert.
+
+**Nachgestellt und gemessen:** Die Einbau-Logik ist in Ordnung. Getestet mit dem
+Labor offen im Stack, in einer Servicebucht, im Starship-Frachtraum und doppelt –
+in allen vier Fällen wird `lab` aus dem Stack entfernt, `modLab` gesetzt, die
+Station neu gebaut und (bei aktiver Mission) die Mission abgeschlossen.
+
+**Die Ursache ist der Andock-AUTOPILOT:** Aus 120 m braucht er gemessen
+**74 Sekunden** bis `docked` true wird, und in dieser ganzen Zeit antwortete
+[I] mit »Erst an der »Großen Pause« andocken [L] – dann einbauen!«. Man DRÜCKT ja
+gerade [L], der Autopilot fliegt sichtbar an, und das Spiel sagt trotzdem, man
+solle andocken. Fix in `installModule`:
+
+```js
+if(!this.docked){
+  if(this.autoDock){
+    const d = Math.round(this.pos.distanceTo(stationPos(this.t)));
+    this.showMsg("🤖 Der Andock-Autopilot fliegt noch an – noch " + d +
+                 " m. Sobald »🔗 ANGEDOCKT« steht, baut [I] das Modul ein.", 4);
+  } else { …alte Meldung… }
+  return;
+}
+```
+
+⚠️ Der Hinweis »Modul an Bord erkannt – mit [I] einbauen!« gibt es bereits: Ihn
+setzt `dockNow()` per `setTimeout(…, 5200)`, also nach der Andock-Meldung.
+
+**Die Station WÄCHST bereits korrekt** (auch nachgemessen, es war kein Bug):
+
+| Ausbaustufe | Spanne | Volumen | Bauteile |
+|---|---|---|---|
+| 0 Module | 29 × 8,2 × 24 | 5 745 | 7 |
+| +modLab | 39,5 × 8,2 × 24 | 7 821 | 11 |
+| +modSolar | 39,5 × 8,2 × 46 | 14 991 | 16 |
+| +modHab | 39,5 × 20,7 × 46 | 37 696 | 19 |
+| komplett (5) | 39,5 × 31 × 46 | **56 489** | **23** |
+
+Also rund das **Zehnfache** an Volumen. `modScope` und `modFunk` ändern die
+Hüllbox nicht (Teleskop und Antennen sitzen innerhalb), fügen aber je 2 Bauteile
+hinzu.
+
+### 4. Farbtreue geprüft (kein Regress)
+
+Simon: »die Farben wirken minimal verblasster als vorher«. Nachgemessen, alles im
+selben Bild, A/B:
+
+| Verdächtiger | Ergebnis |
+|---|---|
+| Bloom an/aus | 99,27 % der Pixel **bitgenau gleich**, Sättigung **−0,05 %**, Helligkeit +0,16 % |
+| `sunLight`-Abstand 1e7 → 2500 | **100 % bitgenau gleich**, größte Abweichung 0 |
+| `computeVertexNormals` auf dem gebogenen Strand | 99,78 % gleich, größte Abweichung **1 von 255** |
+| Gesamt (Bloom + Schatten, Rampenszene) | Sättigung −0,65 %, helle Bereiche p95 238 → 247 |
+
+Sichtbar verblassen kann davon nichts. Wer es trotzdem dezenter will, dreht
+`Bloom.strength` (0,80) herunter – das ist der einzige Regler, der die hellen
+Bereiche anhebt.

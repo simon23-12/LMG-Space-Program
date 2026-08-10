@@ -46,7 +46,12 @@ ergänzt, hält sich an dieselbe Regel und misst vorher.
 - ⚠️ `applyGraphics` gibt beim Herunterschalten die Bloom-Renderziele wirklich frei
   (`Bloom.dispose()` – bei dpr 2 auf 1440p rund 40 MB VRAM) und ruft `setFlightShadows()`.
 
-### Bloom (`Bloom` / `BLOOM_*`) – nur »Hoch«
+### Bloom (`makeBloom` / `Bloom` / `AdminCam._bloom` / `BLOOM_*`) – nur »Hoch«
+⚠️⚠️ **`Bloom` ist eine FABRIK, kein Singleton** (`function makeBloom(){…}`):
+Renderziele und Texturen gehören zu GENAU EINEM WebGL-Kontext, und Flugszene und
+Universum-Bildschirm haben eigene Renderer. Ein geteiltes Objekt ließe den einen die
+Renderziele des anderen binden. `AdminCam.frame()` legt sich beim ersten Bild seine
+eigene Instanz an, `applyGraphics` gibt beim Herunterschalten BEIDE frei.
 Sieben Fullscreen-Pässe von Hand (Szene → Schwelle+1/4 → Blur H/V → Blur 1/8 H/V →
 Composite). **Kein EffectComposer/UnrealBloomPass** – die liegen in three unter examples/js
 und sind im lokalen UMD-Build gar nicht enthalten; nachladen ginge per file:// ohnehin nicht.
@@ -1562,6 +1567,18 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
 
 ## Langzeit-Systeme (Jahresprojekt für die AG, alles NUR Karriere; Sandbox/Tutorial = neutral)
 - **Stationsausbau:** `STATION_MODS` (5 Module, `needs`=Teile-Multiset). Angedockt + Teile an Bord → **[I]** `installModule()`: Teile raus, `Game.stationMods`, `buildStationMesh(stationModsEff())` wächst. Sandbox = Vollausbau (`stationModsEff`). Boni: modLab ×1,5 Experimente · modSolar lädt beim Docken · modHab +2 Crew-XP bei Docking · modScope zeigt Anomalie-Hinweise · modFunk zählt als 2 Relais.
+  - ⚠️⚠️ **»[I] transferiert das Modul nicht« war die MELDUNG, nicht die Logik**
+    (Bug-Report Simon, August 2026). Der Andock-AUTOPILOT braucht aus 120 m
+    gemessen **74 Sekunden**, bis `docked` true ist – und solange antwortete [I]
+    mit »Erst andocken [L]«. Man drückt ja gerade [L], der Autopilot fliegt
+    sichtbar an, und das Spiel sagt trotzdem, man solle andocken. Jetzt nennt
+    `installModule` bei laufendem `autoDock` den Restabstand und sagt, worauf man
+    wartet. Der Einbau selbst ist verifiziert für: Teil offen im Stack, in einer
+    Servicebucht, im Starship-Frachtraum und doppelt vorhanden.
+  - Die Station wächst dabei wirklich (gemessen): 0 Module 29 × 8,2 × 24 mit 7
+    Bauteilen → komplett 39,5 × 31 × 46 mit 23 Bauteilen, also **rund das
+    zehnfache Volumen**. `modScope`/`modFunk` ändern die Hüllbox nicht (Teleskop
+    und Antennen sitzen innerhalb), bringen aber je 2 Bauteile.
 - ⚠️⚠️ **MISSIONEN LÖSEN NUR DURCH TATEN IM LAUFENDEN FLUG AUS**
   (`Flight._missBase`, gesetzt in `start()`; Felder `geoSatsNew` / `relaysNew` /
   `modsNew` / `labNew` im Zustandsobjekt von `checkMissions`). Jede Mission, die
@@ -1706,7 +1723,11 @@ Statt einfarbiger Kugel eine Photosphäre, alles analytisch (kein Texel Speicher
 - Korona: **breite, kurze, schwache** Keile. Lange schmale Strahlen sehen aus wie eine Pusteblume – die echte Korona ist ein diffuser Schleier mit ein paar Vorzugsrichtungen.
 
 ## Optik & Docking-Details
-- **Lens-Flare:** `#lensflare`-Canvas (2D-Overlay über flight3d, VOR den HUD-Divs im DOM = unterm HUD), `Flight.drawLensflare(w,h)` pro Frame nach dem Render: Sonne via `world.position.project(camera)` projizieren, Verdeckungs-Check gegen LEIBNIZ+MOONS (Segment Schiff→Sonne vs. R), Kern+8 Spikes an der Sonnenposition, Ghost-"Blasen" (Radial-Gradient + dünner Ring) entlang der Achse Sonne→Bildmitte, `globalCompositeOperation="lighter"`, in Atmosphäre gedimmt, in der Karte aus. Der In-Szene-`sunGlow` ist dafür klein (SUN.R*9). **Überblendung:** Flare dimmt auf min. 30 %, wenn die Sonne bildschirmnah hinterm Schiff steht (Schiff = Szenen-Ursprung projiziert) – sonst verschwindet die Rakete im Gegenlicht; zusätzlich `dim *= Flight.dayLight` (nachts kein Flare).
+- **Lens-Flare:** `#lensflare`-Canvas (2D-Overlay über flight3d, VOR den HUD-Divs im DOM = unterm HUD), `Flight.drawLensflare(w,h)` pro Frame nach dem Render: Sonne via `world.position.project(camera)` projizieren, Verdeckungs-Check gegen LEIBNIZ+MOONS (Segment Schiff→Sonne vs. R), Kern + **warmer Schleierstreifen** + **6 Spikes** an der Sonnenposition, Ghost-"Blasen" (Radial-Gradient + dünner Ring) entlang der Achse Sonne→Bildmitte,
+  - ⚠️⚠️ **Mit Bloom wird der GEMALTE Kern KLEINER, nicht größer** (110·S → 66·S, dafür heller; `glow = !Bloom.enabled()`). Das ist der ganze Trick: Ein Hof, den der Bloom-Pass aus einem WIRKLICH hellen Kern rechnet, sieht aus wie Licht – ein von Hand gemalter Verlauf sieht aus wie ein gemalter Verlauf. Ohne Bloom bleibt der breite Kern, sonst wäre die Sonne dort plötzlich winzig.
+  - ⚠️ **Der Schleierstreifen** (»veiling glare«, das auffälligste Merkmal echter Aufnahmen) ist ein anisotrop gestauchter Radialverlauf (`scale(1, 0.055)`) – ein linearer Verlauf in einem Rechteck hätte harte Kanten oben und unten. Alpha sehr klein halten (0,60/0,17): additiv über den halben Bildschirm summiert sich das sonst zu Milchglas.
+  - ⚠️ **6 Spikes mit UNTERSCHIEDLICHER Länge** (Tabelle `[Winkel, rel. Länge, Breite]`), dominantes waagerechtes Paar, warm getönt. Acht gleich lange Strahlen lesen sich als Stern-SYMBOL; erst die Unregelmäßigkeit sieht nach Optik aus.
+  - ⚠️ **Blendenreflexe dezent** (Radien und Alpha rund halbiert, harter Rand nur an den kleinen). Ein Blendenreflex ist ein NEBENeffekt – sobald man ihn zuerst sieht, ist er zu stark. `globalCompositeOperation="lighter"`, in Atmosphäre gedimmt, in der Karte aus. Der In-Szene-`sunGlow` ist dafür klein (SUN.R*9). **Überblendung:** Flare dimmt auf min. 30 %, wenn die Sonne bildschirmnah hinterm Schiff steht (Schiff = Szenen-Ursprung projiziert) – sonst verschwindet die Rakete im Gegenlicht; zusätzlich `dim *= Flight.dayLight` (nachts kein Flare).
 - **Tag/Nacht am Boden:** Spieluhr (24-h-Tag, Start 08:00, `clockStr`) steuert Stand UND Helligkeit der Sonne – Details und Gotchas im Abschnitt **»Sonnenstand & Licht bodennah«** (dort auch die Ratenbegrenzung `SUN_SLEW` und warum `dayL` aus der Sonnenhöhe über dem SCHIFF kommt). Wirkt auf sunLight.intensity **und -RICHTUNG** (`groundSunDir`) sowie die **POSITION der sichtbaren Sonne** (`sunScenePos` → sunGlow + Lens-Flare), ambLight/fillLight, Himmelsfarbe/Sterne, sunGlow-Opacity, Meer und Wolken. Wer auf der Rampe vorspult, erlebt Abend/Nacht/Morgen. Rein visuell – Physik unberührt.
 - **Portgenaues Docking:** `dockNow()` snappt das Schiff EXAKT Port-an-Port: Stations-Port auf +X (Andockring x≈16.2, Station rotiert nie), `dockPortTop()` = Oberkante des »Klette«-Teils im Stack → `dockOffset = X*(16.2 + dockTop − H/2)`, Nase per `setFromUnitVectors` auf −X.
   - ⚠️⚠️ **Das STARSHIP hat seinen Port in der NASE** (`dockPort:true`, August 2026, Wunsch

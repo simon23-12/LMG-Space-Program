@@ -830,7 +830,10 @@ function applyGraphics(){
      40 MB VRAM – genau auf dem Rechner, der gerade gesagt hat, dass er
      weniger möchte. Beim Hochschalten legt `Bloom.ensure` sie im nächsten
      Frame von selbst wieder an. */
-  if(typeof Bloom !== "undefined" && !Bloom.enabled()) Bloom.dispose();
+  if(typeof Bloom !== "undefined" && !Bloom.enabled()){
+    Bloom.dispose();
+    if(typeof AdminCam!=="undefined" && AdminCam._bloom) AdminCam._bloom.dispose();
+  }
   /* Schatten in der FLUGSZENE – ebenfalls nur »Hoch«, s. Flight.setFlightShadows. */
   if(typeof Flight!=="undefined" && Flight.setFlightShadows) Flight.setFlightShadows();
   // Bäume: sofort neu setzen, wenn eine Bodenszene steht – sonst würde die
@@ -4254,7 +4257,15 @@ const AdminCam = {
       P.uPx.value = px;
       P.uCloudI.value = 0;              // hier gibt es keine Wolkenschale
     }
-    this.renderer.render(this.scene, this.camera);
+    /* Bloom auch hier (nur »Hoch«): Der Universum-Bildschirm ist der Ort, an
+       dem man die Sonne und die Korona formatfuellend ansieht – genau das,
+       wofuer der Effekt da ist. ⚠️ EIGENE Instanz (s. `makeBloom`), die
+       Renderziele des Flug-Renderers gehoeren einem anderen GL-Kontext. */
+    if(!this._bloom) this._bloom = makeBloom();
+    if(!this._bloom.render(this.renderer, this.scene, this.camera, w, h)){
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 };
 
@@ -12207,7 +12218,13 @@ void main(){
   vec3 glow = texture2D(tFine, vUv).rgb * 0.62 + texture2D(tWide, vUv).rgb * 0.38;
   gl_FragColor = vec4(base + glow * uStrength, 1.0);
 }`;
-const Bloom = {
+/* ⚠️⚠️ FABRIK, kein Singleton: Renderziele und Texturen gehoeren zu GENAU
+   EINEM WebGL-Kontext. Die Flugszene und der Universum-Bildschirm (AdminCam)
+   haben eigene Renderer – teilten sie sich ein Bloom-Objekt, wuerde der eine
+   die Renderziele des anderen binden (schwarzes Bild bzw. GL-Fehler). Die
+   Materialien duerfen dagegen pro Instanz neu entstehen, das kostet nichts:
+   `_quad()` baut sie ohnehin erst beim ersten Einsatz. */
+function makeBloom(){ return {
   /* Nur »Hoch«. Wer die Stufe im Optionen-Menue wechselt, sieht den
      Unterschied im naechsten Frame – es haengt nichts am Neustart. */
   enabled(){ return !!Settings.q.bloom; },
@@ -12341,7 +12358,8 @@ const Bloom = {
     this._pass(renderer, this.mComp, null);
     return true;
   }
-};
+}; }
+const Bloom = makeBloom();          // Flugszene
 /* Abstand, auf den die Position von `Flight.sunLight` normiert wird.
    ⚠️ Für die BELEUCHTUNG ist der Wert bedeutungslos (ein DirectionalLight
    benutzt nur die Richtung) – für die SCHATTENKAMERA ist er alles: Sie sitzt
@@ -16717,7 +16735,23 @@ const Flight = {
     if(Game.sandbox){
       this.showMsg("Die Station ist in Sandbox & Tutorial schon voll ausgebaut – Ausbau ist ein Karriere-Projekt! 🏗",3); return;
     }
-    if(!this.docked){ this.showMsg("Erst an der »Großen Pause« andocken [L] – dann einbauen!",3); return; }
+    /* ⚠️⚠️ Der Andock-AUTOPILOT braucht aus 120 m gemessen **74 Sekunden**, und
+       in dieser ganzen Zeit ist `docked` false. Die alte Antwort »Erst
+       andocken [L]« war deshalb der wahrscheinlichste Grund für »ich hatte das
+       Modul dabei, gedockt, und [I] hat nichts transferiert« (Bug-Report
+       Simon): Man DRÜCKT ja gerade [L], der Autopilot fliegt sichtbar an, und
+       das Spiel sagt trotzdem, man solle andocken. Also sagen, was wirklich
+       los ist – samt Restabstand, damit man sieht, dass es vorangeht. */
+    if(!this.docked){
+      if(this.autoDock){
+        const d = Math.round(this.pos.distanceTo(stationPos(this.t)));
+        this.showMsg("🤖 Der Andock-Autopilot fliegt noch an – noch " + d +
+                     " m. Sobald »🔗 ANGEDOCKT« steht, baut [I] das Modul ein.", 4);
+      } else {
+        this.showMsg("Erst an der »Großen Pause« andocken [L] – dann einbauen!",3);
+      }
+      return;
+    }
     const mod = this.deliverableMod();
     if(!mod){
       const open = STATION_MODS.filter(m=>!stationHasMod(m.id));
@@ -21487,34 +21521,74 @@ const Flight = {
     if(dim < 0.02) return;
     const S = Math.min(w, h)/900;                    // skaliert mit der Fenstergröße
     x.globalCompositeOperation = "lighter";
-    // Kern: gleißend weiß mit warmem Saum
-    const core = x.createRadialGradient(sx, sy, 0, sx, sy, 110*S);
-    core.addColorStop(0,   "rgba(255,255,255,"+(0.95*dim)+")");
-    core.addColorStop(0.18,"rgba(255,246,220,"+(0.5*dim)+")");
+    /* ⚠️⚠️ MIT BLOOM wird der GEMALTE Anteil kleiner, nicht größer (August
+       2026, Wunsch Simon mit KSP-Bild als Vorlage). Das ist der ganze Trick:
+       Ein Lichthof, den der Bloom-Pass aus einem WIRKLICH hellen Kern rechnet,
+       sieht aus wie Licht; ein von Hand gemalter Verlauf sieht aus wie ein
+       gemalter Verlauf. Also auf »Hoch« einen kleinen, gleißenden Kern setzen
+       und den Hof von `Bloom` holen – auf den anderen Stufen bleibt es beim
+       breiten gemalten Kern, sonst wäre die Sonne dort plötzlich winzig. */
+    const glow = !(typeof Bloom !== "undefined" && Bloom.enabled());
+    const coreR = (glow ? 110 : 66)*S;
+    const core = x.createRadialGradient(sx, sy, 0, sx, sy, coreR);
+    core.addColorStop(0,   "rgba(255,255,255,"+((glow?0.95:1)*dim)+")");
+    core.addColorStop(glow?0.18:0.12, "rgba(255,248,226,"+((glow?0.5:0.62)*dim)+")");
     core.addColorStop(1,   "rgba(255,220,150,0)");
     x.fillStyle = core;
-    x.beginPath(); x.arc(sx, sy, 110*S, 0, 7); x.fill();
-    // Strahlenkranz: 4 lange + 4 kurze Spikes
+    x.beginPath(); x.arc(sx, sy, coreR, 0, 7); x.fill();
+    /* ⚠️ WARMER SCHLEIERSTREIFEN quer durchs Bild (»veiling glare«) – das ist
+       das auffälligste Merkmal der Vorlage und fehlte ganz. Physikalisch ist
+       es Streulicht in der Optik, das sich entlang der Blendenlamellen legt.
+       Gemacht als anisotrop gestauchter Radialverlauf: Ein linearer Verlauf
+       in einem Rechteck hätte harte Kanten oben und unten, dieser läuft in
+       alle Richtungen weich aus. Sehr niedriges Alpha – additiv über den
+       halben Bildschirm summiert sich das sonst zu Milchglas. */
+    {
+      const L = Math.max(w, h)*0.85;
+      x.save(); x.translate(sx, sy); x.scale(1, 0.055);
+      const st = x.createRadialGradient(0, 0, 0, 0, 0, L);
+      st.addColorStop(0,    "rgba(255,236,196,"+(0.60*dim)+")");
+      st.addColorStop(0.25, "rgba(255,206,140,"+(0.17*dim)+")");
+      st.addColorStop(1,    "rgba(255,180,100,0)");
+      x.fillStyle = st;
+      x.beginPath(); x.arc(0, 0, L, 0, 7); x.fill();
+      x.restore();
+    }
+    /* Strahlenkranz: SECHS Spikes (Blendenlamellen) statt acht, dazu ein
+       dominantes waagerechtes Paar – auf der Vorlage sind die Strahlen nicht
+       gleich lang, und genau diese Unregelmäßigkeit lässt sie nach Optik
+       aussehen statt nach Stern-Symbol. Warm getönt, nicht reinweiß. */
     x.save(); x.translate(sx, sy);
-    for(let k=0; k<8; k++){
-      const a = k*Math.PI/4 + 0.12;
-      const L = (k%2 ? 90 : 260)*S;
+    const spikes = [[0, 1.0, 2.4], [Math.PI/2, 0.42, 1.3],
+                    [Math.PI/6, 0.72, 1.5], [-Math.PI/6, 0.66, 1.4],
+                    [Math.PI/3, 0.34, 1.0], [-Math.PI/3, 0.30, 1.0]];
+    for(const [a, rel, wd] of spikes){
+      const L = 300*rel*S;
       for(const sgn of [1,-1]){
         const g2 = x.createLinearGradient(0, 0, Math.cos(a)*L*sgn, Math.sin(a)*L*sgn);
-        g2.addColorStop(0, "rgba(255,255,255,"+(0.6*dim)+")");
-        g2.addColorStop(1, "rgba(255,255,255,0)");
-        x.strokeStyle = g2; x.lineWidth = (k%2 ? 1.1 : 2.2)*S;
+        g2.addColorStop(0,    "rgba(255,252,240,"+(0.62*dim)+")");
+        g2.addColorStop(0.35, "rgba(255,226,168,"+(0.22*dim)+")");
+        g2.addColorStop(1,    "rgba(255,200,130,0)");
+        x.strokeStyle = g2; x.lineWidth = wd*S;
         x.beginPath(); x.moveTo(0,0); x.lineTo(Math.cos(a)*L*sgn, Math.sin(a)*L*sgn); x.stroke();
       }
     }
     x.restore();
     // Blendenreflexe: Ringe/Blasen entlang der Achse Sonne → Bildmitte
     const ax = w/2 - sx, ay = h/2 - sy;
+    /* ⚠️ DEZENTER als früher (August 2026). Die Blendenreflexe waren mit
+       Radien bis 140·S und einem harten »Seifenblasen«-Rand die auffälligsten
+       Objekte im Bild – auf Simons Screenshot liegen sie als große Kreise über
+       dem halben Sonnensystem, während auf der Vorlage nur ein leiser Anflug
+       davon zu sehen ist. Ein Blendenreflex ist ein NEBENeffekt; sobald man
+       ihn zuerst sieht, ist er zu stark. Radien und Alpha rund halbiert, der
+       Rand nur noch angedeutet (und nur an den kleinen Reflexen, an den großen
+       war er der Hauptübeltäter). */
     const ghosts = [   // [Position auf der Achse, Radius, Farbe, Alpha]
-      [0.22, 26, "150,195,255", .15], [0.38, 11, "255,232,175", .22],
-      [0.55, 58, "175,155,255", .09], [0.78, 19, "255,205,155", .17],
-      [1.05, 74, "155,220,255", .08], [1.30, 36, "255,175,155", .12],
-      [1.62, 100,"185,205,255", .06]
+      [0.22, 18, "150,195,255", .09], [0.38,  9, "255,232,175", .14],
+      [0.55, 34, "175,155,255", .05], [0.78, 14, "255,205,155", .10],
+      [1.05, 44, "155,220,255", .045],[1.30, 24, "255,175,155", .07],
+      [1.62, 58, "185,205,255", .035]
     ];
     for(const [t2, r0, col, a2] of ghosts){
       const r2 = r0*S*1.4;
@@ -21525,9 +21599,10 @@ const Flight = {
       gg.addColorStop(1,   "rgba("+col+",0)");
       x.fillStyle = gg;
       x.beginPath(); x.arc(gx2, gy2, r2, 0, 7); x.fill();
-      // feiner Rand = "Seifenblasen"-Look
-      x.strokeStyle = "rgba("+col+","+(a2*1.1*dim)+")"; x.lineWidth = 1.4*S;
-      x.beginPath(); x.arc(gx2, gy2, r2*0.9, 0, 7); x.stroke();
+      if(r0 < 30){        // feiner Rand nur an den kleinen Reflexen
+        x.strokeStyle = "rgba("+col+","+(a2*0.7*dim)+")"; x.lineWidth = 1.1*S;
+        x.beginPath(); x.arc(gx2, gy2, r2*0.9, 0, 7); x.stroke();
+      }
     }
     x.globalCompositeOperation = "source-over";
   },
