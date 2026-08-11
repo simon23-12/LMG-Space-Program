@@ -1872,3 +1872,342 @@ die Rollen-Rotation füllt ein Starship (6 Plätze) weiterhin mit pilot/sci/ing.
 **Kleinkram mitgezogen:** Die Missionskarte blendet die Wissenschaftszeile bei
 `sci:0` aus und zeigt stattdessen »+ 🧳 Gast«; der Toast nennt 🧪 nur, wenn es welche
 gibt; die Erklärzeile unter der Crew-Auswahl beschreibt die neue Rolle.
+
+---
+
+## 2026-08-11 (2) – Angedockte Schiffe bleiben im All (BUGFIX, Datenverlust)
+
+Alles in `index.html`. Bug-Report Simon.
+
+**Symptom:** »Hab gerade mit Starship an Große Pause angedockt, aber hatte im Starship
+kein Sprit mehr übrig. Jetzt wollte ich mit Tanker hinfliegen, aber das Schiff ist laut
+Objekte im All nicht oben. Es saßen 6 Astronauten drin, die sind auf einmal alle wieder
+unten da.«
+
+**Ursache:** In `settleCrewAndAssets` hingen BEIDE Blöcke – Crew-Status und
+Orbit-Inventar – an `!this.docked`:
+
+```js
+if(inSpace && !this.docked) a.status = "gestrandet";
+else a.status = "bereit";
+…
+if(inSpace && !this.docked){ …Game.assets.push(…)… }
+```
+
+Ein an der Station angedocktes Schiff wurde also **weder gespeichert noch seine Crew
+oben gelassen**: Das Fahrzeug verschwand spurlos, die sechs Leute standen im nächsten
+Moment wieder im Kader. Ausgerechnet der Fall, für den das Orbit-Inventar da ist – leer
+angekommen, Tanker holen, weiterfliegen – war der einzige, den es nicht abdeckte. Es
+ist außerdem der einzige Fall, in dem ein Schiff ohne einen Tropfen Sprit sicher stehen
+bleibt: Es hängt ja am Port.
+
+### Fix 1 – Angedockt ist ein eigener Ausgang (nicht »zu Hause«)
+
+`inSpace` bleibt `!landed && !crashed`; der Block läuft jetzt für ALLES im All und
+verzweigt intern:
+
+```js
+if(inSpace){
+  …
+  if(this.docked){                      // NEU
+    const isTank = this.v.stack.includes("starshipTank");
+    Game.assets.push(Object.assign({
+      kind: isTank ? "tanker" : "ship", docked: true,
+      body:"LEIBNIZ", alt:STATION.alt, phase:STATION.phase,
+      dockOff:this.dockOffset.x, dockZ:this.dockOffset.z,
+      name:(isTank ? nextTankerName() : assetShipName(this.v.stack)) + " 🔗 " + STATION.name,
+      crew: crewNames.length ? crewNames : undefined}, snap));
+  }
+  else if(crew…) …wreck…  else if(tanker) …  else if(stable) …ship…
+}
+```
+
+- ⚠️ **Ein Tanker bleibt ein TANKER** (`kind`), auch angedockt: Nur an dieser Sorte
+  dürfen sich andere bedienen (s. `checkTanker`). Ein Tanker am Stationsport ist damit
+  ein echtes Treibstoffdepot – eine hübsche neue Möglichkeit, die vorher gar nicht
+  existierte.
+- Der 8er-Deckel für `kind:"ship"` gilt weiter.
+
+### Fix 2 – Crew-Status: DREI Ausgänge statt zwei
+
+```js
+if(inSpace && this.docked) a.status = "an Bord";
+else if(inSpace)           a.status = "gestrandet";
+else                       a.status = "bereit";
+```
+
+- ⚠️⚠️ **»an Bord« ist bewusst NICHT »gestrandet«.** Wer an einer Station parkt, hat
+  Luft, Strom und Vorräte – er ist kein Rettungsfall. »gestrandet« hieße 🆘 in der
+  Missionszentrale und würde die Rettungsmission `rescue1` auslösen.
+- Der Status ist nicht `"bereit"` und fällt damit **von selbst** aus Crew-Auswahl
+  (`pickCrewFor`), VAB-Picker und Ausbildung (`trainCrew`) heraus – alle drei prüfen
+  ohnehin auf `"bereit"`. Ergänzt wurde nur die ANZEIGE (s. unten).
+
+### Fix 3 – Position: das Schiff hängt an der Station, nicht auf einer eigenen Bahn
+
+`assetPos`/`assetVel` bekommen einen Zweig ganz oben:
+
+```js
+if(d.docked) return stationPos(t).add(V3(d.dockOff||0, 0, d.dockZ||0));
+if(d.docked) return stationVel(t);
+```
+
+Rechnerisch wäre die normale Kreisbahn-Formel identisch (gleiche Höhe, gleiche Phase) –
+so folgt das Schiff der Station aber auch dann noch, wenn jemand an `STATION.alt` oder
+`.phase` dreht. In `frame()` wird das Mesh zusätzlich ausgerichtet (Nase zur Station,
+`+Y → −X`, genau wie `dockNow`), sonst schwebt es senkrecht daneben.
+
+### Fix 4 – Liegeplätze: zwei Schiffe stecken nicht mehr ineinander
+
+Die Station hat EINEN Port, und `dockOff` hängt nur an der Bauform – zwei Starships
+bekämen denselben Versatz. Neu:
+
+```js
+const DOCK_BERTH = 34;                                  // ~2 Rumpfdurchmesser
+dockBerthZ(){ return (Game.assets||[]).filter(a=>a.docked).length * DOCK_BERTH; }
+```
+
+benutzt von `dockNow` (`this.dockOffset.z = this.dockBerthZ()`) **und** vom
+Anflugpunkt des Docking-Autopiloten (`updateAutoDock`: `aim`/`toPort` bekommen dasselbe
+`bz`). ⚠️ Beides aus EINER Quelle, sonst zielt der Autopilot auf den Port und das
+Schiff schnappt beim Andocken sichtbar zur Seite.
+
+Gemessen: Autopilot dockt am freien Port bei z = 0 (67 s), neben einem geparkten Schiff
+bei z = 34 (52 s) und hält dabei **34 Einheiten Abstand** zum Nachbarn.
+
+### Fix 5 – Tanken am Stationsport war eine Sackgasse
+
+`checkTanker` stieg bei `this.docked` sofort aus. Seit ein Schiff dort parken kann, ist
+der Port aber genau der Ort, an dem man tanken will: Man fliegt mit dem Tanker hin,
+dockt an – und steht 34 m neben dem leeren Schiff. Der Guard ist raus:
+
+```js
+if(!this.v || this.landed || this.crashed || this.ended) return;   // ohne || this.docked
+```
+
+### Fix 6 – Übernehmen: angedockt bleibt angedockt, und es ist keine Rettung
+
+In `startFromAsset`:
+
+```js
+this.rescued = this.crewObjs.filter(x=>x.status==="gestrandet").map(x=>x.name);
+if(a.docked){ this.docked = true; this.dockOffset = V3(a.dockOff||0,0,a.dockZ||0); … }
+```
+
+- ⚠️⚠️ Vorher stand dort `this.rescued = [...a.crew]`. Für ein geparktes Schiff wäre das
+  ein geschenktes `rescueLanded` samt Mission `rescue1` und **+25 🧪 je Kopf**, nur weil
+  man sein eigenes Schiff wieder besteigt. Verifiziert: echt gestrandet → 6 markiert,
+  **+150 🧪**; an der Station geparkt → 0 markiert, **0 🧪**, `rescue1` bleibt offen.
+- Angedockt übernommen bleibt das Schiff am Port – sonst stünde es plötzlich frei
+  daneben und `[I]` (Modul einbauen) ginge nicht mehr. `[L]` dockt wie gewohnt ab.
+
+### Anzeige
+
+- **Missionszentrale, Kader:** `an Bord: Starship 🔗 Große Pause` in Blau, dazu der
+  Hinweis, im 📂 Hangar weiterzufliegen (und bei leerem Tank erst einen Tanker zu
+  schicken). Der 🎓-Ausbildungsknopf ist für sie aus.
+- **VAB-Crew-Auswahl:** `🚫 an Bord` (fällt über `status!=="bereit"` von selbst raus).
+- **Hangar → 🛰️ Objekte im All:** `🔗 angedockt an der »Große Pause« (100 km)` statt
+  »100-km-Bahn um Leibniz«.
+
+### Verifiziert
+
+Kompletter Kreislauf, genau Simons Fall: Starship mit 6 Leuten und **0 kg** Sprit
+andocken → Flug beenden → Objekt bleibt (`ship/angedockt +6 Crew`, Kader »an Bord«) →
+Tanker hoch, andocken, `checkTanker` pumpt **0 → 9 500 kg** (Tanker behält 6 500) →
+Tanker landet, ist wieder verfügbar → geparktes Schiff übernehmen (Crew wieder an Bord,
+angedockt, 9 500 kg) → landen → **alle 6 wieder »bereit«, kein Objekt mehr im All,
+0 🧪 und 0 Missionen geschenkt**.
+
+Regression über sieben Flugenden (nur der `docked`-Fall ändert sich):
+
+| Fall | Objekt | Kader |
+|---|---|---|
+| bemannt frei im Orbit | `wreck` +6 Crew | gestrandet |
+| **bemannt ANGEDOCKT** | **`ship/angedockt` +6 Crew** | **an Bord** |
+| bemannt gelandet | – | bereit |
+| Tanker frei | `tanker` | bereit |
+| **Tanker ANGEDOCKT** | **`tanker/angedockt`** | bereit |
+| unbemannt frei | `ship` | bereit |
+| **unbemannt ANGEDOCKT** | **`ship/angedockt`** | bereit |
+
+---
+
+## 2026-08-11 (3) – Crew im All: »heimflugfähig« statt pauschal »gestrandet«
+
+Alles in `index.html`. Rückfrage Simon zum vorigen Eintrag: »Wenn die Crew auf einem
+Starship oder einer Leibniz-Kapsel im Orbit ist, aber nicht angedockt – hat sie dann
+auch den Status ›an Bord von X‹?«
+
+**Nein, hatte sie nicht** – und das war die eigentliche Ungereimtheit. Nachgemessen vor
+der Änderung: Ein Starship mit **9 500 kg Sprit** in einer 300-km-Parkbahn hieß »Wrack
+(Alex, Gül, …)«, trug 🆘 und seine sechs Leute galten als »gestrandet«. Dasselbe für
+eine Leibniz-Kapsel mit vollem Tank. Nur der Andock-Fall bekam den freundlichen Status.
+
+**Der Maßstab ist weder ›gelandet‹ noch ›angedockt‹, sondern: Kommt die Crew allein
+wieder runter?** Genau das ist jetzt die einzige Frage.
+
+### Neue Modulfunktionen (bei `assetFuel`)
+
+```js
+function deorbitDv(b, alt){            // Δv, um die Periapsis auf atmoH zu ziehen
+  const r = b.R + alt, rp = b.R + (b.atmoH || 0);
+  if(!(r > rp)) return 0;
+  const a = (r + rp)/2;
+  return Math.sqrt(b.mu/r) - Math.sqrt(b.mu*(2/r - 1/a));   // Vis-Viva
+}
+function assetDeltaV(a){ … }           // Rest-Δv aus dem Schnappschuss, Stufe für Stufe
+function assetCanGetHome(a){           // Kommandoeinheit + Triebwerk + genug Δv
+  if(!a || a.kind==="rover" || a.kind==="sat") return false;
+  if(assetFlyReason(a)) return false;
+  const b = BODY_BY_NAME()[a.body] || LEIBNIZ;
+  return assetDeltaV(a) >= deorbitDv(b, a.alt||0) * 1.05;
+}
+function refreshAssetCrew(a){ … }      // setzt "heimflugfähig" | "gestrandet"
+```
+
+- **Deorbit statt Rückkehr-Δv:** Es reicht, die Periapsis unter die Atmosphärengrenze
+  zu ziehen – danach bremst die Luft, den Rest macht der Hitzeschild. Gemessener Bedarf:
+  aus 300 km **151 m/s**, aus dem 100-km-Stationsorbit **25 m/s**.
+- ⚠️ `assetDeltaV` rechnet mit **derselben `VAB.stageDeltaV`** wie die Halle – sonst
+  nennt das Inventar eine andere Zahl als der Bauplan.
+- ⚠️ **5 % Aufschlag** auf den Bedarf: Ein Deorbit-Burn wird nie perfekt retrograd
+  geflogen, und ohne Reserve stünde »heimflugfähig« bei einem Schiff, das es
+  rechnerisch auf den Meter schafft.
+- ⚠️⚠️ **NUR für bemannte Fahrzeuge.** Ein unbemanntes Objekt im All rührt keinen
+  Crew-Status an – es steht schlicht als »300-km-Bahn um Leibniz« im Inventar.
+  `refreshAssetCrew` greift nur bei gefülltem `a.crew`.
+
+### Was sich in `settleCrewAndAssets` ändert
+
+Der Status wird **nicht mehr in der Crew-Schleife** gesetzt (dort steht nur noch
+`if(!inSpace) a.status = "bereit"`), sondern **nach** dem Anlegen des Objekts aus dem
+fertigen Objekt heraus – vorher kennt man den Tankinhalt ja gar nicht:
+
+```js
+if(created){ Game.assets.push(created); refreshAssetCrew(created); }
+```
+
+Dazu entscheidet `assetCanGetHome` beim nicht angedockten bemannten Schiff über **Art
+und Namen**: heimflugfähig → `kind:"ship"` mit dem echten Schiffsnamen (🚀), sonst
+`kind:"wreck"` mit »Wrack (…)« (🆘). Damit bleiben `checkRescue` und der [Z]-Wähler
+unverändert – sie zielen weiter auf `wreck`, und das sind jetzt genau die, die wirklich
+Hilfe brauchen. Der Status »an Bord« aus dem vorigen Eintrag entfällt ersatzlos.
+
+⚠️⚠️ **`capShips()`: Der 8er-Deckel löscht NIE ein Schiff mit Crew.** Bisher flog
+stumpf `ships[0]` raus – mit der neuen Regel können dort jetzt Schiffe MIT Menschen
+stehen, und ein überlaufender Zähler hätte sechs Astronaut*innen still getötet.
+
+### Status wird nach dem Tanken neu bestimmt
+
+`pumpToAsset` ruft am Ende `refreshAssetCrew(a)`. Wer eben noch gestrandet war, ist nach
+der Tanker-Lieferung heimflugfähig – genau dafür fliegt man ja hin. ⚠️ Nebeneffekt: Das
+schließt die Wissenschafts-Farm (stranden → betanken → »retten«), denn `startFromAsset`
+zählt nur `status==="gestrandet"` als Rettung. Verifiziert: gestrandet übernehmen und
+landen → **+25 🧪**, heimflugfähig übernehmen und landen → **0 🧪**.
+
+### `migrateGame`
+
+```js
+for(const a of (Game.assets||[])) refreshAssetCrew(a);
+const imAll = new Set((Game.assets||[]).flatMap(a=>a.crew||[]));
+for(const p of Game.roster)
+  if(p.status!=="bereit" && p.status!=="verschollen" && !imAll.has(p.name)) p.status = "bereit";
+```
+
+Heilt Alt-Saves, in denen eine Crew mit vollen Tanks als »gestrandet« geführt wurde
+(früher war das JEDE im Orbit zurückgelassene Mannschaft), und befreit verwaiste Status
+– wer in keinem Objekt sitzt und trotzdem nicht »bereit« ist, wäre sonst für immer
+gesperrt. Verifiziert: Alt-Save mit 8× »gestrandet« und einem betankten Wrack für zwei
+Personen → die zwei »heimflugfähig«, die übrigen sechs »bereit«.
+
+### Anzeige
+
+- **Kader:** `🏠 heimflugfähig – ⟨Schiffsname⟩` (blau) bzw. `🆘 GESTRANDET – ⟨Name⟩`
+  (rot), beide mit dem nächsten Schritt im Kleingedruckten (übernehmen bzw. Tanker
+  schicken / abholen). Der 🎓-Knopf ist in beiden Fällen aus.
+- **VAB-Crew-Auswahl:** `🛰️ im All` bzw. `🚫 gestrandet` – »🚫 heimflugfähig« läse sich
+  widersprüchlich.
+- **Hangar:** unverändert; ein heimflugfähiges Schiff heißt jetzt eben nach seinem
+  Bauteil (»🚀 Starship«) statt »🆘 Wrack (…)«.
+
+### Verifiziert (Δv vorhanden / nötig)
+
+| Fall | Objekt | Status |
+|---|---|---|
+| Starship voll, 300 km | `ship` »Starship« | **heimflugfähig** (3721/151) |
+| Starship leer, 300 km | `wreck` | gestrandet (0/151) |
+| Starship voll, angedockt | `ship`/angedockt | **heimflugfähig** (3721/25) |
+| Starship leer, angedockt | `ship`/angedockt | gestrandet (0/25) ← Simons Fall |
+| Leibniz-Kapsel + Tank voll | `ship` »Leibniz I« | **heimflugfähig** (2914/151) |
+| Kapsel, nur 20 kg Sprit | `wreck` | gestrandet (33/151) |
+| Kapsel ohne Triebwerk | `wreck` | gestrandet |
+| unbemannte Sonde (voll ODER leer) | `ship` | **Crew-Status unberührt** |
+
+Dazu: Tanken flippt gestrandet → heimflugfähig (0 → 9 500 kg) · 8er-Deckel löscht das
+crewlose »Alt 0« und lässt das bemannte Schiff stehen · Kader-Auswahl bietet nur die
+drei übrigen an.
+
+---
+
+## 2026-08-11 (4) – Obergrenzen für Objekte im All ersatzlos gestrichen
+
+Alles in `index.html`. Rückfrage Simon: »Äh warum haben wir nen 8er Deckel für Schiffe
+im Orbit?« – Entscheidung nach der Messung: »Weg mit dem Deckel, auch z. B. wegen der
+Kommerz-Sats! Wenn es später zu Performance-Problemen kommt, bessere ich das nach.«
+
+### Was da war
+
+Drei Grenzen, alle nach demselben Muster (ältestes Objekt beim Überlaufen aus
+`Game.assets` splicen):
+
+| Sorte | Deckel | Stelle |
+|---|---|---|
+| Satelliten | 12 | `deploySat` **und** `deploySpecialSat` |
+| Schiffe | 8 | `settleCrewAndAssets` |
+| Rover | 6 | `settleCrewAndAssets` |
+
+Das Löschen passierte **kommentarlos** – samt Bauteilen, Tankfüllung und, seit Crew im
+All bleiben kann, samt Menschen. Bei den **Kommerz-Satelliten** war es am schlimmsten:
+Sie zahlen dauerhaft (`COM_INCOME`, 200 🪙 je Sat nach jedem Flug über 70 km). Der 13.
+Start hat also eine EINNAHMEQUELLE vernichtet, und niemand konnte sich erklären, warum
+die Werbeeinnahmen nicht mehr steigen.
+
+### Die Begründung war Rechenleistung – sie trägt nicht
+
+Gemessen mit dicken Schiffen (Starship + Superheavy + Fracht = 47 Meshes je Stück),
+`frame()` im 200-km-Orbit über 60 Bilder, `renderer.info` mit `autoReset=false`:
+
+| Objekte | frame | Flugstart (`spawnAssets`) | Meshes | Dreiecke | ~VRAM |
+|---|---|---|---|---|---|
+| 0 | – | – | 0 | 0 | – |
+| **8 Schiffe + 12 Sats** (alte Deckel) | **0,68 ms** | +8 ms | 424 | 62 320 | ~6 MB |
+| 20 + 30 | 0,89 ms | +23 ms | 1 060 | 155 800 | ~15 MB |
+| 40 + 60 | 1,06 ms | +35 ms | 2 120 | 311 600 | ~30 MB |
+| **80 + 120** | **1,65 ms** | +74 ms | 4 240 | 623 200 | ~60 MB |
+
+Selbst der letzte Fall liegt bei 1,65 von 16 ms Bildbudget. Die Draw-Calls laufen dank
+Frustum-Culling ins Plateau (246 mit allem im Bild, 72 über den Orbit verteilt) – die
+Objekte sind ja über die Bahn gestreut. **Die echte Grenze ist VRAM und Flugstartzeit,
+nicht die Bildrate**, und sie liegt jenseits von allem, was eine AG-Karriere erreicht.
+
+### Änderung
+
+Alle drei Deckel und die zugehörigen `splice`-Aufrufe sind raus (inklusive der
+`capShips()`-Hilfsfunktion aus dem vorigen Eintrag – sie hatte nur noch die Aufgabe,
+bemannte Schiffe vom Löschen auszunehmen, und ohne Löschen braucht es sie nicht).
+Die Messwerte stehen als Kommentar an `settleCrewAndAssets` bzw. `deploySat`, damit
+ein späteres Nachbessern nicht wieder bei null anfängt.
+
+⚠️ Gegen **Karten-Unordnung** ist ohnehin schon vorgesorgt: **[⇧O]** blendet die
+Objektnamen aus (der farbige Punkt bleibt), **[⇧M]** zeigt nur noch das Ziel. Das ist
+der richtige Hebel – nicht das Löschen von Spielerbesitz.
+
+### Verifiziert
+
+15 Schiffe hintereinander im Orbit geparkt → **alle 15 bleiben** (vorher 8) · 20
+Kommerz-Satelliten → **alle 20**, macht 4 000 🪙 Werbeeinnahmen je Flug (vorher bei 12
+gedeckelt = 2 400) · 10 Rover abgestellt → alle 10 (vorher 6) · **20 bemannte Schiffe
+geparkt → 20 Objekte, alle 20 mit Crew** · Statusmatrix aus Eintrag (3) unverändert
+(heimflugfähig / gestrandet / unbemannt) · 63 Teile, 62 Missionen, alle Tutorials,
+keine Konsolenfehler.

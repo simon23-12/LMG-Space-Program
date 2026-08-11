@@ -1770,6 +1770,9 @@ function assetFlyReason(a){
   return "";
 }
 const ASSET_ICON = {ship:"🚀", tanker:"⛽", wreck:"🆘", sat:"📡", rover:"🛻"};
+/* Seitlicher Abstand zweier Liegeplätze an der »Großen Pause« (s. dockBerthZ) –
+   34 Einheiten sind gut zwei Rumpfdurchmesser eines Starships. */
+const DOCK_BERTH = 34;
 /* ---------- Orbitale Tankstellen ----------------------------------------
    Ein geparktes Objekt trägt seinen Treibstoff im Schnappschuss (`fuel`, JE
    STUFE). ⚠️ Feststoff (`srb`) zählt NICHT mit: Ein Feststoffbooster lässt sich
@@ -1782,6 +1785,65 @@ function tankCapacity(stack){
 function assetFuel(a){
   if(a && Array.isArray(a.fuel)) return a.fuel.reduce((x,y)=>x+(y||0), 0);
   return tankCapacity(a && a.stack);   // Alt-Save ohne Schnappschuss: als voll ansehen
+}
+/* ---------- 🏠 Kommt die Crew da oben allein wieder runter? ----------
+   Genau das ist die einzige Frage, die für den Status zählt (Wunsch Simon:
+   »entweder steht da heimflugfähig oder gestrandet«) – nicht, ob das Schiff
+   angedockt ist. Ein voll betanktes Starship in einer Parkbahn ist kein Wrack
+   und seine Crew nicht gestrandet; sie sind nur noch nicht zurück.
+   Maßstab ist der DEORBIT: Reicht das Δv, um die Periapsis unter die
+   Atmosphärengrenze zu ziehen? Danach bremst die Luft, den Rest macht der
+   Hitzeschild. Aus einer Kreisbahn ist das (Vis-Viva) die Differenz zwischen
+   Kreisgeschwindigkeit und der Geschwindigkeit auf einer Ellipse, deren
+   Apoapsis die aktuelle Bahn und deren Periapsis die Atmosphäre ist. */
+function deorbitDv(b, alt){
+  const r = b.R + alt, rp = b.R + (b.atmoH || 0);
+  if(!(r > rp)) return 0;                       // schon tief genug
+  const a = (r + rp)/2;
+  return Math.sqrt(b.mu/r) - Math.sqrt(b.mu*(2/r - 1/a));
+}
+/* Rest-Δv eines geparkten Objekts aus seinem Schnappschuss – Stufe für Stufe
+   von oben, exakt wie die Halle rechnet (VAB.stageDeltaV), damit Inventar und
+   Bauplan dieselbe Zahl nennen. */
+function assetDeltaV(a){
+  const st = ((a && a.stack) || []).filter(id=>PARTS[id]);
+  if(!st.length) return 0;
+  const segs = VAB.segments(st);
+  let dv = 0;
+  for(let i=0;i<segs.length;i++){
+    const s = VAB.segStats(segs[i]);
+    const fuel = (a.fuel && a.fuel[i]!==undefined) ? Math.min(s.fuel, Math.max(0, a.fuel[i])) : s.fuel;
+    const srb  = (a.srb  && a.srb[i] !==undefined) ? Math.min(s.srbFuel, Math.max(0, a.srb[i])) : s.srbFuel;
+    let upper = 0;
+    for(let j=i+1;j<segs.length;j++){
+      const u = VAB.segStats(segs[j]);
+      upper += u.dry + ((a.fuel&&a.fuel[j]!==undefined)?a.fuel[j]:u.fuel)
+                     + ((a.srb &&a.srb[j] !==undefined)?a.srb[j] :u.srbFuel);
+    }
+    dv += VAB.stageDeltaV({mEnd: upper + s.dry, coreFuel: fuel + srb,
+      coreThrust: s.thrust + s.srbThrust, coreIsp: s.isp,
+      bDry:0, bFuel:0, bThrust:0, bIsp:0});
+  }
+  return dv;
+}
+/* ⚠️ Der Aufschlag von 5 % ist Absicht: Ein Deorbit-Burn wird nie perfekt
+   prograde/retrograde geflogen, und ganz ohne Reserve stünde »heimflugfähig«
+   bei einem Schiff, das es rechnerisch auf den Meter schafft. */
+function assetCanGetHome(a){
+  if(!a || a.kind==="rover" || a.kind==="sat") return false;
+  if(assetFlyReason(a)) return false;                  // keine Kapsel / kein Triebwerk
+  const b = BODY_BY_NAME()[a.body] || LEIBNIZ;
+  return assetDeltaV(a) >= deorbitDv(b, a.alt||0) * 1.05;
+}
+/* Status der Crew EINES Objekts nachführen – nach dem Flug und nach jedem
+   Umpumpen (ein betanktes Schiff ist nicht mehr gestrandet, s. checkTanker). */
+function refreshAssetCrew(a){
+  if(!a || !a.crew || !a.crew.length || !Game.roster) return;
+  const s = assetCanGetHome(a) ? "heimflugfähig" : "gestrandet";
+  for(const n of a.crew){
+    const p = Game.roster.find(x=>x.name===n);
+    if(p && p.status!=="verschollen") p.status = s;
+  }
 }
 /* Fortlaufende Nummer für geparkte Tanker: »Tanker ⛽ #3«. Ohne Nummer heißen
    im Orbit alle gleich, und weder der [Z]-Wähler noch das Inventar sagen dann,
@@ -2925,6 +2987,19 @@ function migrateGame(){
   if(Array.isArray(Game.roster))
     for(const t of newRoster().filter(a=>a.role==="tourist"))
       if(!Game.roster.some(a=>a.name===t.name)) Game.roster.push({...t});
+  /* 🏠 Crew im All: Status aus dem Objekt neu bestimmen (heimflugfähig ⇄
+     gestrandet, s. assetCanGetHome). Damit heilt sich auch ein Alt-Save, in dem
+     eine Crew mit vollen Tanks als »gestrandet« geführt wurde – früher war das
+     JEDE im Orbit zurückgelassene Mannschaft.
+     ⚠️ Wer in KEINEM Objekt sitzt und trotzdem nicht »bereit«/»verschollen« ist,
+     wäre sonst für immer gesperrt (verwaister Status). */
+  if(Array.isArray(Game.roster)){
+    for(const a of (Game.assets||[])) refreshAssetCrew(a);
+    const imAll = new Set((Game.assets||[]).flatMap(a=>a.crew||[]));
+    for(const p of Game.roster)
+      if(p.status!=="bereit" && p.status!=="verschollen" && !imAll.has(p.name))
+        p.status = "bereit";
+  }
   if(!Game.boosterSite) Game.boosterSite = "rtls";   // RTLS/Droneship-Wahl im VAB
   if(!Game.flags) Game.flags = [];                   // aufgestellte LMG-Flaggen
   // Bestands-Saves: Wer schon an der Station gedockt hat, startete de facto vom
@@ -3713,17 +3788,28 @@ function renderMissionControl(list){
     const next = XP_LEVELS[lvl+1];
     const stranded = a.status==="gestrandet";
     const gone = a.status==="verschollen";      // Sauerstoff bei EVA alle (evaO2Out)
+    /* 🏠 Im All, aber mit genug Sprit für den Deorbit (s. assetCanGetHome):
+       kein Notfall – die Crew kann jederzeit selbst heimfliegen, sie ist nur
+       noch nicht zurück. In beiden Fällen zeigen wir, WO sie steckt. */
+    const home = a.status==="heimflugfähig";
+    const ship = (home||stranded) ? (Game.assets||[]).find(x=>x.crew && x.crew.includes(a.name)) : null;
+    const wo = ship ? " – "+ship.name : "";
     const row = document.createElement("div");
     row.style.cssText = "display:flex;gap:10px;align-items:baseline;margin:3px 0;";
     row.innerHTML = `
-      <b style="min-width:120px;${stranded||gone?"color:var(--red)":""}">${ROLES[a.role].icon} ${a.name}</b>
+      <b style="min-width:120px;${stranded||gone?"color:var(--red)":home?"color:var(--blue)":""}">${ROLES[a.role].icon} ${a.name}</b>
       <span style="min-width:120px;">${"⭐".repeat(lvl)||"–"} ${levelName(a)}</span>
       <small style="flex:1;color:var(--muted)">${a.xp} XP${next!==undefined?" (Level-Up bei "+next+")":""} ·
         ${a.flights||0} Flüge · ${ROLES[a.role].bonus}</small>
-      ${stranded?'<b style="color:var(--red)">🆘 GESTRANDET – Rettungsmission!</b>':""}
-      ${gone?'<b style="color:var(--red)">💀 VERSCHOLLEN (Sauerstoff bei EVA)</b>':""}`;
+      ${stranded?'<b style="color:var(--red)">🆘 GESTRANDET'+wo+'</b>'+
+        '<small style="color:var(--muted)">&nbsp;– der Sprit reicht nicht mehr für den Deorbit. '+
+        'Tanker hinschicken oder mit einem bemannten Schiff abholen.</small>':""}
+      ${gone?'<b style="color:var(--red)">💀 VERSCHOLLEN (Sauerstoff bei EVA)</b>':""}
+      ${home?'<b style="color:var(--blue)">🏠 heimflugfähig'+wo+'</b>'+
+        '<small style="color:var(--muted)">&nbsp;– im 📂 Hangar unter »🛰️ Objekte im All« '+
+        'übernehmen und landen.</small>':""}`;
     const cost = trainCost(a);
-    if(trainingUnlocked() && !stranded && !gone){
+    if(trainingUnlocked() && !stranded && !gone && !home){
       const btn = document.createElement("button");
       btn.className = "btn";
       btn.style.cssText = "padding:5px 10px;font-size:12px;white-space:nowrap;";
@@ -11876,7 +11962,9 @@ const VAB = {
       const where = d.kind==="rover"
         ? "steht auf "+(b?b.name:d.body)+
           (d.charge!==undefined ? " · 🔋 "+Math.round(d.charge)+" ⚡" : "")
-        : (d.alt/1000).toFixed(0)+"-km-Bahn um "+(b?b.name:d.body);
+        : d.docked
+          ? "🔗 angedockt an der »"+STATION.name+"« ("+(d.alt/1000).toFixed(0)+" km)"
+          : (d.alt/1000).toFixed(0)+"-km-Bahn um "+(b?b.name:d.body);
       div.innerHTML = `<div style="flex:1;min-width:0;"><b>${ASSET_ICON[d.kind]||"🛰"} ${d.name||"Objekt"}</b><br>
         <small style="color:var(--muted)">${where}
         ${st.length&&d.kind!=="rover"?" · "+st.length+(st.length===1?" Teil":" Teile"):""}${tank}
@@ -12277,7 +12365,9 @@ const VAB = {
         padHtml += `<div class="stat" onclick="VAB.toggleCrew('${a.name.replace(/'/g,"\\'")}')" style="cursor:pointer;${
           sel?"color:var(--orange);font-weight:700;":""}${ok?"":"opacity:.4;"}">
           <span>${sel?"▶ ":""}${ROLES[a.role].icon} ${a.name}${lvl?" "+"⭐".repeat(lvl):""}</span>
-          <span>${ok ? (a.flights||0)+" Flüge" : "🚫 "+a.status}</span></div>`;
+          <span>${ok ? (a.flights||0)+" Flüge"
+            : a.status==="heimflugfähig" ? "🛰️ im All"    /* »🚫 heimflugfähig« läse sich widersprüchlich */
+            : "🚫 "+a.status}</span></div>`;
       }
       padHtml += `<small style="color:var(--muted)">Klick = auswählen/abwählen. Freie Plätze besetzt das Bodenteam automatisch (Boni: ${ROLES.pilot.icon} Agilität · ${ROLES.ing.icon} Sprit · ${ROLES.sci.icon} Forschung).
         ${ROLES.tourist.icon} <b>Gäste</b> muss man selbst anklicken – sie arbeiten nicht, sie zahlen: ${
@@ -17109,6 +17199,14 @@ const Flight = {
     }
     return top;
   },
+  /* Freier LIEGEPLATZ an der Station: Der Port sitzt auf +X; schon geparkte
+     Schiffe (s. settleCrewAndAssets) liegen seitlich daneben. Ohne das steckte
+     ein neu andockendes Schiff im Rumpf des dort geparkten – bei zwei Starships
+     ist der X-Versatz ja identisch, er hängt nur an der Bauform.
+     ⚠️ EINE Quelle für den Anflugpunkt des Autopiloten UND für dockNow, sonst
+     zielt der Autopilot auf den Port und das Schiff schnappt beim Andocken
+     sichtbar zur Seite. */
+  dockBerthZ(){ return (Game.assets||[]).filter(a=>a.docked).length * DOCK_BERTH; },
   dockNow(){
     this.autoDock = null;
     this.docked = true;
@@ -17118,6 +17216,7 @@ const Flight = {
     const H = this.height();
     this.q.setFromUnitVectors(V3(0,1,0), px.clone().negate());
     this.dockOffset = px.clone().multiplyScalar(16.2 + (this.dockPortTop() - H/2));
+    this.dockOffset.z = this.dockBerthZ();
     this.pos.copy(stationPos(this.t)).add(this.dockOffset);
     this.vel.copy(stationVel(this.t));
     this.warpI = Math.min(this.warpI, 1);
@@ -17141,7 +17240,8 @@ const Flight = {
     // Ziel ist nicht das Stationszentrum, sondern der ANFLUGPUNKT vor dem
     // Docking-Port (+X-Achse): Port-Kontakt bei x≈16.2 + halbe Schiffslänge.
     const contact = 16.2 + (this.dockPortTop() - this.height()/2);
-    const aim = sp.clone().add(V3(1,0,0).multiplyScalar(contact + 8));   // 8 m davor
+    const bz = this.dockBerthZ();                   // eigener Liegeplatz (s. dockBerthZ)
+    const aim = sp.clone().add(V3(contact + 8, 0, bz));   // 8 m davor
     const rel = this.pos.clone().sub(aim);          // Anflugpunkt → Schiff
     const d = rel.length();
     const rv = this.vel.clone().sub(sv);
@@ -17152,7 +17252,7 @@ const Flight = {
     if(dvl > 1e-4) this.vel.addScaledVector(dv.normalize(), Math.min(1.5, dvl/dt)*dt);
     // Nase zeigt auf den Stations-Port (nur Optik – dockNow richtet exakt aus)
     const nose = V3(0,1,0).applyQuaternion(this.q);
-    const toPort = sp.clone().add(V3(contact,0,0)).sub(this.pos).normalize();
+    const toPort = sp.clone().add(V3(contact,0,bz)).sub(this.pos).normalize();
     const full = new THREE.Quaternion().setFromUnitVectors(nose, toPort);
     this.q.premultiply(new THREE.Quaternion().slerp(full, Math.min(1, 1.2*dt)));
     if(d < 10 && this.vel.distanceTo(sv) < 3){
@@ -17777,8 +17877,15 @@ const Flight = {
      auf dieselbe Quelle zu. `dir` ist der körperfeste Einheitsvektor zum
      Standort (wie bei Anomalien und Flaggen). */
   assetDir(d){ return V3(d.dir[0], d.dir[1], d.dir[2]).normalize(); },
+  /* ⚠️ Ein an der »Großen Pause« geparktes Schiff läuft NICHT auf einer eigenen
+     Bahn, sondern hängt an der Station – deshalb direkt `stationPos`/`stationVel`
+     statt der Kreisbahn-Formel. Beide Formeln sind zwar rechnerisch identisch
+     (gleiche Höhe, gleiche Phase), aber nur so folgt das Schiff der Station auch
+     dann noch, wenn jemand an STATION.alt oder .phase dreht. `dockOff` ist der
+     Versatz zum Port auf der +X-Achse. */
   assetPos(d, t){
     const b = BODY_BY_NAME()[d.body] || LEIBNIZ;
+    if(d.docked) return stationPos(t).add(V3(d.dockOff||0, 0, d.dockZ||0));
     if(d.kind==="rover" && d.dir)
       return bodyPos(b,t).addScaledVector(this.assetDir(d), b.R + ROVER_CLEAR);
     const r = b.R + d.alt, w = Math.sqrt(b.mu/Math.pow(r,3));
@@ -17787,6 +17894,7 @@ const Flight = {
   },
   assetVel(d, t){
     const b = BODY_BY_NAME()[d.body] || LEIBNIZ;
+    if(d.docked) return stationVel(t);
     if(d.kind==="rover" && d.dir) return bodyVel(b,t).clone();
     const r = b.R + d.alt, w = Math.sqrt(b.mu/Math.pow(r,3));
     const a = d.phase + w*t, v = w*r;
@@ -17802,8 +17910,14 @@ const Flight = {
   },
   /* Orbital-Tankstelle: nah ran an ein geparktes Tanker-Starship (< 60 m, < 4 m/s)
      → Tanks voll, Tanker verbraucht. */
+  /* ⚠️⚠️ `this.docked` steht hier BEWUSST nicht mehr im Guard (August 2026):
+     Seit ein Schiff an der Station geparkt bleiben kann (s. settleCrewAndAssets),
+     ist der Stationsport genau der Ort, an dem man tanken will – man fliegt mit
+     dem Tanker hin, dockt an und steht dann 40 m neben dem leeren Schiff. Mit
+     dem alten Guard passierte dort gar nichts, und der naheliegendste Weg war
+     eine Sackgasse. */
   checkTanker(){
-    if(!this.v || this.landed || this.crashed || this.ended || this.docked) return;
+    if(!this.v || this.landed || this.crashed || this.ended) return;
     // Tutorial-Tanker: gleiche Regeln, setzt fürs Tutorial das Flag »refueled«
     if(this.tutTanker &&
        this.pos.distanceTo(this.assetPos(this.tutTanker, this.t)) < 60 &&
@@ -17921,6 +18035,10 @@ const Flight = {
       if(put <= 0) continue;
       a.fuel[i] = (a.fuel[i]||0) + put; fill -= put;
     }
+    /* ⚠️ Wer eben noch gestrandet war, ist nach der Lieferung heimflugfähig –
+       genau dafür fliegt man ja hin. Ohne das stünde in der Missionszentrale
+       weiter »gestrandet«, obwohl das Schiff wieder volle Tanks hat. */
+    if(moved) refreshAssetCrew(a);
     return moved;
   },
   spawnAssets(){
@@ -19052,11 +19170,15 @@ const Flight = {
     const bodyKey = Object.keys(BODY_BY_NAME()).find(k=>BODY_BY_NAME()[k]===o.body);
     if(!Game.sandbox && bodyKey && o.pe > (o.body.atmoH||0) && o.ap > 0){
       Game.assets = Game.assets||[];
+      /* ⚠️⚠️ KEIN Deckel mehr (August 2026, Entscheidung Simon). Hier stand
+         »ab 12 Satelliten den ältesten außer Dienst stellen« – und das war die
+         schädlichste der drei Grenzen: Ein Kommerz-Satellit zahlt DAUERHAFT
+         (COM_INCOME nach jedem Flug über 70 km). Der 13. Start hat also
+         kommentarlos eine Einnahmequelle vernichtet, und niemand konnte sich
+         erklären, warum die Werbeeinnahmen nicht mehr steigen.
+         Kosten nachgemessen, s. settleCrewAndAssets: 120 Satelliten neben 80
+         Schiffen kosten 1,65 von 16 ms je Bild. */
       const nSats = Game.assets.filter(a=>a.kind==="sat").length;
-      if(nSats >= 12){
-        const i = Game.assets.findIndex(a=>a.kind==="sat");
-        if(i>=0) Game.assets.splice(i,1);   // ältesten Satelliten "außer Dienst stellen"
-      }
       const isRelay = this._satHadAntenna && this._satHadSolar;
       Game.assets.push({kind:"sat", body:bodyKey,
         alt:Math.round(o.alt), phase:Math.random()*Math.PI*2,
@@ -19230,10 +19352,7 @@ const Flight = {
     if(!Game.sandbox && bodyKey && o.pe > (o.body.atmoH||0) && o.ap > 0){
       Game.assets = Game.assets||[];
       const nSats = Game.assets.filter(a=>a.kind==="sat").length;
-      if(nSats >= 12){
-        const i = Game.assets.findIndex(a=>a.kind==="sat");
-        if(i>=0) Game.assets.splice(i,1);
-      }
+      // ⚠️ Kein Deckel mehr – Begründung und Messwerte s. deploySat.
       Game.assets.push({kind:"sat", body:bodyKey, alt:Math.round(o.alt),
         phase:Math.random()*Math.PI*2, name:PARTS[satId].name, com:satId==="satK",
         navsat:satId==="satNav",   // zählt für die GPS-Konstellation (s. geoSatCount)
@@ -20517,9 +20636,16 @@ const Flight = {
         if(this.landed) xp += 1;
         a.xp = (a.xp||0) + xp;
       }
-      // Status: gelandet/angedockt = sicher zu Hause; im All = GESTRANDET!
-      if(inSpace && !this.docked) a.status = "gestrandet";
-      else a.status = "bereit";   // Crash = Schleudersitz, alle kommen heim
+      /* Status: gelandet/gecrasht = sicher zu Hause (Crash = Schleudersitz).
+         ⚠️⚠️ Wer im All bleibt, bekommt seinen Status ERST WEITER UNTEN – aus
+         dem fertigen Objekt heraus (`refreshAssetCrew`). Denn die Frage ist
+         weder »gelandet?« noch »angedockt?«, sondern die EINE, die zählt:
+         **Kommt die Crew allein wieder runter?** Reicht das Δv, um die
+         Periapsis unter die Atmosphärengrenze zu ziehen (s. assetCanGetHome),
+         heißt der Status »heimflugfähig«, sonst »gestrandet«. Vorher war JEDE
+         im Orbit zurückgelassene Crew »gestrandet« – auch die in einem voll
+         betankten Starship, das jederzeit hätte heimfliegen können. */
+      if(!inSpace) a.status = "bereit";
     }
     // ---- Orbit-Inventar: was im All bleibt, bleibt ANWÄHLBAR ----------------
     // Jedes nicht gelandete, nicht angedockte Schiff wandert MIT Bauteilen,
@@ -20527,7 +20653,7 @@ const Flight = {
     // »🛰️ Objekte im All« lässt es sich später wieder auswählen und – wenn eine
     // Kommandoeinheit und ein Triebwerk dran sind – weiterfliegen. Vorher
     // verschwand alles außer Tankern und bemannten Wracks spurlos.
-    if(inSpace && !this.docked){
+    if(inSpace){
       const o = this.orbit();
       const bodyKey = Object.keys(BODY_BY_NAME()).find(k=>BODY_BY_NAME()[k]===o.body);
       // ⚠️ Nur STABILE Kreis-/Ellipsenbahnen werden zum Objekt: assetPos() kennt
@@ -20536,26 +20662,82 @@ const Flight = {
       const stable = bodyKey && o.pe > (o.body.atmoH||0) && o.ap > 0;
       const snap = this.vesselSnapshot();
       Game.assets = Game.assets||[];
-      if(this.crewObjs && this.crewObjs.length){
-        // Crew an Bord → Wrack: Rettungsziel wie bisher. Es persistiert IMMER
-        // (auch auf schlechter Bahn), sonst wären die Leute unrettbar verloren.
+      const crewNames = (this.crewObjs||[]).map(a=>a.name);
+      /* 🔗 AN DER STATION GEPARKT (August 2026, Bug-Report Simon: »hab mit
+         Starship an Große Pause angedockt, aber hatte keinen Sprit mehr übrig.
+         Jetzt wollte ich mit Tanker hinfliegen, aber das Schiff ist laut
+         Objekte im All nicht oben«).
+         Der ganze Block hing an `!this.docked` – ein angedocktes Schiff wurde
+         also WEDER gespeichert NOCH seine Crew oben gelassen. Genau der Fall,
+         für den das Orbit-Inventar da ist: leer angekommen, Tanker holen,
+         weiterfliegen. Es ist außerdem der einzige Fall, in dem ein Schiff
+         ohne Tropfen Sprit sicher stehen bleibt – es hängt ja an der Station.
+         ⚠️ Ein Tanker bleibt ein TANKER (`kind`), auch angedockt: Nur an dieser
+         Sorte dürfen sich andere bedienen (s. checkTanker). Ein Tanker am
+         Stationsport ist damit ein echtes Treibstoffdepot.
+         ⚠️ `dockOff` ist der X-Versatz vom Stationszentrum (der Port sitzt bei
+         +X, die Station dreht sich nie) – ohne ihn stäke das Schiff mitten in
+         der Station. */
+      /* ⚠️⚠️ KEIN Deckel mehr auf der Zahl geparkter Objekte (August 2026,
+         Entscheidung Simon: »weg mit dem Deckel, auch z. B. wegen der Kommerz-
+         Sats«). Vorher flog beim 9. Schiff das älteste KOMMENTARLOS aus dem
+         Spielstand – samt Bauteilen, Tankfüllung und, seit Crew im All bleiben
+         kann, samt Menschen. Bei den Kommerz-Satelliten war es noch schlimmer:
+         Sie zahlen dauerhaft (COM_INCOME), das Löschen des 13. hat also eine
+         EINNAHMEQUELLE vernichtet, ohne ein Wort zu sagen.
+         Die Begründung war Rechenleistung – und die trägt nicht. Gemessen mit
+         dicken Schiffen (Starship + Superheavy + Fracht, 47 Meshes je Stück),
+         `frame()` im Orbit über 60 Bilder:
+           8 Schiffe + 12 Sats (die alten Deckel) → 0,68 ms · Flugstart +8 ms · ~6 MB
+           20 + 30  → 0,89 ms · +23 ms · ~15 MB
+           40 + 60  → 1,06 ms · +35 ms · ~30 MB
+           80 + 120 → 1,65 ms · +74 ms · ~60 MB
+         Selbst der letzte Fall liegt bei 1,65 von 16 ms Bildbudget; die Draw-
+         Calls laufen dank Frustum-Culling ins Plateau. Die echte Grenze ist
+         VRAM und Flugstartzeit, nicht die Bildrate – und sie liegt jenseits
+         von allem, was eine AG-Karriere je erreicht. Wer doch dort ankommt,
+         hat mit diesen Zahlen einen Anhaltspunkt. */
+      let created = null;
+      if(this.docked){
+        const isTank = this.v.stack.includes("starshipTank");
+        // ⚠️ Liegeplatz aus `this.dockOffset` übernehmen – den hat `dockNow`
+        //    über `dockBerthZ()` schon vergeben (EINE Quelle, s. dort).
+        created = Object.assign({
+          kind: isTank ? "tanker" : "ship", docked: true,
+          body: "LEIBNIZ", alt: STATION.alt, phase: STATION.phase,
+          dockOff: this.dockOffset ? this.dockOffset.x : 40,
+          dockZ: this.dockOffset ? this.dockOffset.z : 0,
+          name: (isTank ? nextTankerName() : assetShipName(this.v.stack)) + " 🔗 " + STATION.name,
+          crew: crewNames.length ? crewNames : undefined}, snap);
+      }
+      else if(crewNames.length){
+        /* ⚠️⚠️ WRACK oder ganz normales SCHIFF? Das entscheidet allein, ob die
+           Crew allein wieder runterkommt (`assetCanGetHome`) – nicht, dass der
+           Flug im Orbit endete. Vorher hieß JEDES zurückgelassene bemannte
+           Schiff »Wrack (Alex, Gül, …)« und trug 🆘, auch mit vollen Tanks und
+           laufendem Triebwerk (Rückfrage Simon). Ein Wrack ist es erst, wenn
+           der Sprit die Periapsis nicht mehr in die Atmosphäre zieht.
+           ⚠️ Es persistiert in BEIDEN Fällen, auch auf schlechter Bahn (`alt`
+           wird angehoben) – sonst wären die Leute unrettbar verloren. */
         const alt = Math.max(o.body.atmoH ? o.body.atmoH+15000 : 15000, Math.round(o.alt));
-        Game.assets.push(Object.assign({kind:"wreck", body:bodyKey||"LEIBNIZ", alt,
-          phase:Math.random()*Math.PI*2,
-          name:"Wrack ("+this.crewObjs.map(a=>a.name).join(", ")+")",
-          crew:this.crewObjs.map(a=>a.name)}, snap));
+        created = Object.assign({kind:"ship", body:bodyKey||"LEIBNIZ", alt,
+          phase:Math.random()*Math.PI*2, name:assetShipName(this.v.stack),
+          crew:crewNames}, snap);
+        if(!assetCanGetHome(created)){
+          created.kind = "wreck";
+          created.name = "Wrack ("+crewNames.join(", ")+")";
+        }
       } else if(this.v.stack.includes("starshipTank") && stable){
-        Game.assets.push(Object.assign({kind:"tanker", body:bodyKey, alt:Math.round(o.alt),
-          phase:Math.random()*Math.PI*2, name:nextTankerName()}, snap));
+        created = Object.assign({kind:"tanker", body:bodyKey, alt:Math.round(o.alt),
+          phase:Math.random()*Math.PI*2, name:nextTankerName()}, snap);
       } else if(stable && this.v.stack.length){
-        // ⚠️ Wie bei den Satelliten gedeckelt: jedes Objekt bekommt in der Flug-
-        // szene ein echtes Raketen-Mesh (spawnAssets). Wer 30 Flüge im Orbit
-        // beendet, hätte sonst 30 Raketen in der Szene – auf einem Schulrechner
-        // spürbar. Das älteste Schiff geht dann "außer Dienst".
-        const ships = Game.assets.filter(x=>x.kind==="ship");
-        if(ships.length >= 8) Game.assets.splice(Game.assets.indexOf(ships[0]), 1);
-        Game.assets.push(Object.assign({kind:"ship", body:bodyKey, alt:Math.round(o.alt),
-          phase:Math.random()*Math.PI*2, name:assetShipName(this.v.stack)}, snap));
+        created = Object.assign({kind:"ship", body:bodyKey, alt:Math.round(o.alt),
+          phase:Math.random()*Math.PI*2, name:assetShipName(this.v.stack)}, snap);
+      }
+      if(created){
+        Game.assets.push(created);
+        // Status der Crew aus dem fertigen Objekt: heimflugfähig oder gestrandet
+        refreshAssetCrew(created);
       }
     }
     /* 🛻 Ein abgesetzter Rover bleibt STEHEN, wo er steht – wie eine Flagge,
@@ -20570,8 +20752,9 @@ const Flight = {
       const rv = this.rover;
       const dir = rv.pos.clone().sub(bodyPos(rv.body, this.t)).normalize();
       Game.assets = Game.assets||[];
-      const rovers = Game.assets.filter(x=>x.kind==="rover");
-      if(rovers.length >= 6) Game.assets.splice(Game.assets.indexOf(rovers[0]), 1);
+      // ⚠️ Kein Deckel mehr (s. deploySat): Ein abgestellter Rover ist wie eine
+      // Flagge – ihn nach dem 7. kommentarlos verschwinden zu lassen, macht die
+      // Bodenproben früherer Missionen unauffindbar.
       Game.assets.push({kind:"rover", body:bodyKey(rv.body), alt:0,
         dir:[dir.x, dir.y, dir.z], charge:Math.round(rv.charge),
         name:"Rover »Krabbe« auf "+rv.body.name, stack:["rover"]});
@@ -20621,17 +20804,32 @@ const Flight = {
     const act = this.activeSeg();
     if(act) act.ignited = true;      // im All brennt die Stufe längst – nur eben mit Schub 0
     this.throttle = 0;
-    // Gestrandete Crew ist noch an Bord: sie fliegt sich jetzt selbst nach Hause.
-    // Eine Landung auf Leibniz zählt damit als Rettung (onLanded → rescueLanded).
+    // Crew ist noch an Bord: sie fliegt sich jetzt selbst nach Hause.
+    // ⚠️⚠️ Als RETTUNG zählt aber nur, wer wirklich gestrandet war. Wer an der
+    // Station geparkt hat (Status »an Bord«), war nie in Not – ihn hier
+    // mitzuzählen wäre ein geschenktes `rescueLanded` samt Mission `rescue1`
+    // und +25 🧪 je Kopf, nur weil man sein eigenes Schiff wieder besteigt.
     if(a.crew && a.crew.length && Game.roster){
       this.crewObjs = a.crew.map(n=>Game.roster.find(x=>x.name===n)).filter(Boolean);
       this.crew = this.crewObjs.map(x=>
         ROLES[x.role].icon+" "+x.name+(crewLevel(x)?" "+"⭐".repeat(crewLevel(x)):""));
-      this.rescued = [...a.crew];
+      this.rescued = this.crewObjs.filter(x=>x.status==="gestrandet").map(x=>x.name);
+    }
+    /* 🔗 Angedockt übernommen: Das Schiff hängt weiter am Port – sonst stünde es
+       plötzlich frei neben der Station und [I] (Modul einbauen) ginge nicht mehr.
+       [L] dockt wie gewohnt ab. Dieselben Felder wie in dockNow. */
+    if(a.docked){
+      this.docked = true;
+      this.dockOffset = V3(a.dockOff||0, 0, a.dockZ||0);
+      this.q.setFromUnitVectors(V3(0,1,0), V3(-1,0,0));
+      this.pos.copy(stationPos(0)).add(this.dockOffset);
+      this.vel.copy(stationVel(0));
+      this.throttle = 0;
     }
     autoSave();
-    this.showMsg("🛰️ "+(a.name||"Objekt")+" übernommen – "+
-      (a.alt/1000).toFixed(0)+"-km-Bahn um "+b.name+". Viel Erfolg! 🚀",6);
+    this.showMsg("🛰️ "+(a.name||"Objekt")+" übernommen – "+(a.docked
+      ? "angedockt an der »"+STATION.name+"«. [L] zum Abdocken."
+      : (a.alt/1000).toFixed(0)+"-km-Bahn um "+b.name+". Viel Erfolg! 🚀"),6);
   },
   /* 🛻 Einen geparkten Rover wieder übernehmen (Hangar → »🛰️ Objekte im All«).
      ⚠️⚠️ Der Flug braucht ein Fahrzeug – `Flight` ist ohne `this.v` nicht
@@ -22075,6 +22273,11 @@ const Flight = {
          zeigt. Dieselbe Rechnung wie bei den Flaggen. */
       if(o.d.kind==="rover" && o.d.dir)
         o.mesh.quaternion.setFromUnitVectors(V3(0,1,0), this.assetDir(o.d));
+      /* 🔗 Angedockt: Nase zur Station, exakt wie beim eigenen Andocken
+         (dockNow dreht +Y auf −X). Ohne das steht das geparkte Schiff senkrecht
+         neben der Station, als schwebe es zufällig dort. */
+      else if(o.d.docked)
+        o.mesh.quaternion.setFromUnitVectors(V3(0,1,0), V3(-1,0,0));
       if(o.marker){
         // Kartenfilter: geparkte Objekte nur, wenn genau dieses das Ziel ist
         o.marker.visible = this.map &&

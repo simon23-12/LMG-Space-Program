@@ -1849,7 +1849,98 @@ statt Wissenschaft**: Aufschlag `0,15·(1+Level)` auf jede Missionsprämie.
 - **Funknetz:** `commCheck(stack,pos,t)` – bemannt immer ok; Sonde: Leibniz-SOI ok, sonst Antenne nötig + `commRelays()` (1 = inneres System <2.6e10 m Sonnenabstand, 3 = Newton). Ohne Signal: `commDead` blockt Rotation/Schub/Z/X. Relais = Sat mit Antenne+Solar via [N] (`Game.relays`).
 - **Anomalien:** `ANOMALIES` (8 Stück, `dir` = Einheitsvektor körperfest). Leuchtfeuer-Meshes (`anomalyMeshes`) pro Frame auf Oberfläche. Entdeckung in `onLanded(b)`: Winkel < 0,25 rad. `Game.anomaliesFound`.
 - **LMG-Flaggen (»erobern«):** `Game.flags` = `[{body:<SCHLÜSSEL>, dir:[x,y,z]}]`. ⚠️ Gespeichert wird der Schlüssel aus `BODY_BY_NAME()` ("MONTI"), NICHT `b.name` – sonst findet `start()` den Körper beim Laden nicht wieder; dafür gibt es `bodyKey(b)`. `Flight.start()` baut alle Meshes neu (`flagObjs`, positioniert pro Frame wie die Anomalien), Sandbox/Tutorial bekommen eine leere Liste. Mission `flagMonti` (req montiLand), Sektion »🚩 LMG-Flaggen« in der Missionszentrale.
-- **Orbit-Inventar:** `Game.assets` ({kind:"ship"|"sat"|"tanker"|"wreck"|**"rover"**, body, alt, phase, name, crew?, **stack, fuel[], srb[], charge**}) – on rails via `assetPos/assetVel`; ⚠️ **`kind:"rover"` liegt auf KEINER Bahn**, sondern körperfest über `dir:[x,y,z]` auf der Oberfläche (eigener Zweig in `assetPos`/`assetVel`, s. »Rover«) – gespawnt in `spawnAssets()` (jedes Objekt bekommt dort auch einen **Kartenmarker** via `Flight.mkMarker`, sichtbar nur in der Karte – vorher war ein geparkter Tanker dort ein unsichtbarer Punkt im Nichts). Sats persistieren bei [N] (Cap 12), **Schiffe** (Cap 8) / Tanker / Wracks bei endFlight im All. Rettung `checkRescue()`: **bemanntes Schiff** (`isCrewedStack` – nicht mehr nur `type:"pod"`, sonst wäre ausgerechnet das Starship mit 6 Plätzen kein Rettungsfahrzeug) < 40 m & < 4 m/s → Crew umsteigen; Landung auf Leibniz → `rescueLanded` + Status bereit (in `onLanded`).
+- **Orbit-Inventar:** `Game.assets` ({kind:"ship"|"sat"|"tanker"|"wreck"|**"rover"**, body, alt, phase, name, crew?, **stack, fuel[], srb[], charge**}) – on rails via `assetPos/assetVel`; ⚠️ **`kind:"rover"` liegt auf KEINER Bahn**, sondern körperfest über `dir:[x,y,z]` auf der Oberfläche (eigener Zweig in `assetPos`/`assetVel`, s. »Rover«) – gespawnt in `spawnAssets()` (jedes Objekt bekommt dort auch einen **Kartenmarker** via `Flight.mkMarker`, sichtbar nur in der Karte – vorher war ein geparkter Tanker dort ein unsichtbarer Punkt im Nichts). Sats persistieren bei [N], **Schiffe** / Tanker / Wracks bei endFlight im All.
+  - ⚠️⚠️ **KEINE Obergrenze mehr** (August 2026, Entscheidung Simon: »weg mit dem
+    Deckel, auch z. B. wegen der Kommerz-Sats«). Vorher galt Sats 12 · Schiffe 8 ·
+    Rover 6, und das jeweils ÄLTESTE flog beim Überlaufen **kommentarlos** aus dem
+    Spielstand – samt Bauteilen, Tankfüllung und (seit Crew im All bleiben kann)
+    samt Menschen. Bei den Kommerz-Satelliten war es am schlimmsten: Sie zahlen
+    dauerhaft (`COM_INCOME`), der 13. Start hat also eine EINNAHMEQUELLE vernichtet,
+    und niemand konnte sich erklären, warum die Werbeeinnahmen nicht mehr steigen.
+  - **Die Begründung war Rechenleistung – und sie trägt nicht.** Gemessen mit dicken
+    Schiffen (Starship + Superheavy + Fracht, 47 Meshes je Stück), `frame()` im Orbit
+    über 60 Bilder: **8 Schiffe + 12 Sats (die alten Deckel) → 0,68 ms** · Flugstart
+    +8 ms · ~6 MB · 20 + 30 → 0,89 ms · +23 ms · ~15 MB · 40 + 60 → 1,06 ms · +35 ms ·
+    ~30 MB · **80 + 120 → 1,65 ms** · +74 ms · ~60 MB. Selbst der letzte Fall liegt bei
+    1,65 von 16 ms Bildbudget, und die Draw-Calls laufen dank Frustum-Culling ins
+    Plateau (246 bzw. 72). Die echte Grenze ist **VRAM und Flugstartzeit**, nicht die
+    Bildrate. Wer dort doch ankommt, hat mit diesen Zahlen einen Anhaltspunkt.
+  - ⚠️ Gegen Karten-Unordnung gibt es **[⇧O]** (Objektnamen aus) und **[⇧M]**
+    (nur Ziel) – das ist der Hebel, nicht das Löschen von Spielerbesitz. Rettung `checkRescue()`: **bemanntes Schiff** (`isCrewedStack` – nicht mehr nur `type:"pod"`, sonst wäre ausgerechnet das Starship mit 6 Plätzen kein Rettungsfahrzeug) < 40 m & < 4 m/s → Crew umsteigen; Landung auf Leibniz → `rescueLanded` + Status bereit (in `onLanded`).
+
+### 🏠 Crew im All: »heimflugfähig« oder »gestrandet« (`assetCanGetHome`)
+⚠️⚠️ **Der Status hängt NICHT daran, ob der Flug im Orbit endete oder ob das Schiff
+angedockt ist, sondern an genau einer Frage: Kommt die Crew allein wieder runter?**
+Vorher war JEDE im Orbit zurückgelassene Mannschaft »gestrandet« und ihr Schiff hieß
+»Wrack (Alex, Gül, …)« – auch ein voll betanktes Starship, das jederzeit hätte
+heimfliegen können (Rückfrage Simon). Ein Wrack ist es erst, wenn der Sprit die
+Periapsis nicht mehr in die Atmosphäre zieht.
+- **Maßstab ist der DEORBIT** (`deorbitDv(b, alt)`): Δv von der Kreisbahn auf eine
+  Ellipse mit Periapsis = `atmoH` (Vis-Viva). Danach bremst die Luft, den Rest macht der
+  Hitzeschild. Gemessen: aus 300 km **151 m/s**, aus dem 100-km-Stationsorbit **25 m/s**.
+- `assetDeltaV(a)` rechnet das Rest-Δv aus dem Schnappschuss Stufe für Stufe mit
+  **derselben `VAB.stageDeltaV`** wie die Halle – sonst nennt das Inventar eine andere
+  Zahl als der Bauplan.
+- ⚠️ `assetCanGetHome` verlangt zusätzlich Kommandoeinheit + Triebwerk
+  (`assetFlyReason`) und schlägt **5 %** auf den Bedarf: Ein Deorbit-Burn wird nie
+  perfekt retrograd geflogen, und ohne Reserve stünde »heimflugfähig« bei einem Schiff,
+  das es rechnerisch auf den Meter schafft.
+- ⚠️⚠️ **Nur für BEMANNTE Fahrzeuge.** Ein unbemanntes Objekt im All ändert gar keinen
+  Crew-Status – es steht schlicht als »300-km-Bahn um Leibniz« im Inventar (Wunsch
+  Simon). `refreshAssetCrew` greift nur, wenn `a.crew` gefüllt ist.
+- ⚠️ Der Status wird **nach jedem Umpumpen neu bestimmt** (`pumpToAsset` →
+  `refreshAssetCrew`): Wer eben noch gestrandet war, ist nach der Tanker-Lieferung
+  heimflugfähig – genau dafür fliegt man ja hin. Nebeneffekt: Das schließt die
+  Wissenschafts-Farm (erst stranden, dann betanken, dann »retten«), denn
+  `startFromAsset` zählt nur `status==="gestrandet"` als Rettung.
+- ⚠️ `migrateGame` bestimmt die Status aller Objekt-Crews neu und setzt verwaiste
+  Status (jemand ist nicht »bereit«/»verschollen«, sitzt aber in keinem Objekt) auf
+  »bereit« zurück – sonst wäre die Person für immer gesperrt.
+- ⚠️⚠️ **Der 8er-Deckel für `kind:"ship"` löscht NIE ein Schiff mit Crew** (`capShips`)
+  – das wäre der stille Tod von sechs Astronaut*innen, weil ein Zähler überläuft.
+- Gemessen (Δv vorhanden / nötig): Starship voll 300 km 3721/151 → **heimflugfähig**,
+  `kind:"ship"`, Name »Starship« · leer 0/151 → **gestrandet**, `kind:"wreck"` ·
+  angedockt leer 0/25 → gestrandet (Simons Fall) · Kapsel mit 20 kg Sprit 33/151 →
+  gestrandet · unbemannt → Crew-Status unberührt.
+
+### 🔗 An der Station GEPARKT (`docked:true` / `dockBerthZ`)
+⚠️⚠️ **Der Orbit-Inventar-Block hing bis August 2026 an `!this.docked` – und damit
+verschwand ein angedocktes Schiff SPURLOS und seine Crew stand sofort wieder unten**
+(Bug-Report Simon: »hab mit Starship an Große Pause angedockt, hatte keinen Sprit mehr,
+jetzt ist das Schiff laut Objekte im All nicht oben, und die 6 Astronauten sind alle
+wieder unten«). Ausgerechnet der Fall, für den das Inventar da ist – leer angekommen,
+Tanker holen, weiterfliegen –, war der einzige, den es nicht abdeckte; es ist zugleich
+der einzige, in dem ein Schiff **ohne einen Tropfen Sprit** sicher stehen bleibt.
+- Der Crew-Status kommt aus dem fertigen Objekt (`refreshAssetCrew`, s. »Crew im All«) –
+  ein angedocktes Schiff mit vollen Tanks ist »heimflugfähig«, eines mit leerem Tank
+  »gestrandet«. Beide Status sind nicht `"bereit"` und fallen damit von selbst aus
+  `pickCrewFor`, VAB-Picker und `trainCrew` heraus. Ergänzt wurde nur die ANZEIGE
+  (Kader: »🏠 heimflugfähig – ⟨Schiff⟩« bzw. »🆘 GESTRANDET – ⟨Schiff⟩«, VAB:
+  »🛰️ im All« / »🚫 gestrandet«, Hangar: »🔗 angedockt an der »Große Pause««).
+- ⚠️ **Ein Tanker bleibt ein TANKER**, auch angedockt (`kind`): Nur an dieser Sorte
+  dürfen sich andere bedienen (s. `checkTanker`). Ein Tanker am Stationsport ist damit
+  ein echtes Treibstoffdepot.
+- ⚠️ `assetPos`/`assetVel` haben dafür einen Zweig **ganz oben**: `stationPos(t) +
+  (dockOff, 0, dockZ)` bzw. `stationVel(t)`. Rechnerisch wäre die Kreisbahn-Formel
+  identisch (gleiche Höhe, gleiche Phase) – so folgt das Schiff der Station aber auch,
+  wenn jemand an `STATION.alt`/`.phase` dreht. `frame()` richtet das Mesh zusätzlich
+  aus (Nase zur Station, `+Y → −X` wie `dockNow`).
+- ⚠️⚠️ **`dockBerthZ()` ist die EINE Quelle für den Liegeplatz** – benutzt von `dockNow`
+  UND vom Anflugpunkt in `updateAutoDock`. Die Station hat einen Port, und `dockOff`
+  hängt nur an der Bauform: Zwei Starships bekämen denselben Versatz und steckten
+  ineinander. Jedes schon geparkte Objekt schiebt den nächsten um `DOCK_BERTH` (34 ≈
+  zwei Rumpfdurchmesser) zur Seite. Laufen die beiden Stellen auseinander, zielt der
+  Autopilot auf den Port und das Schiff schnappt beim Andocken sichtbar zur Seite.
+  Gemessen: freier Port z = 0 (67 s), neben einem geparkten Schiff z = 34 (52 s).
+- ⚠️ **`checkTanker` darf NICHT mehr bei `this.docked` aussteigen.** Der Stationsport
+  ist genau der Ort, an dem man tanken will – sonst ist der naheliegendste Weg
+  (Tanker hinfliegen, andocken) eine Sackgasse.
+- ⚠️⚠️ **`startFromAsset` markiert nur ECHT Gestrandete als `rescued`**
+  (`crewObjs.filter(x=>x.status==="gestrandet")`). Vorher stand dort `[...a.crew]`, und
+  das wäre bei einem geparkten Schiff ein geschenktes `rescueLanded` samt `rescue1` und
+  +25 🧪 je Kopf, nur weil man sein eigenes Schiff wieder besteigt. Verifiziert: echt
+  gestrandet → +150 🧪 · geparkt → 0 🧪. Angedockt übernommen bleibt das Schiff am Port
+  (sonst ginge `[I]` nicht mehr), `[L]` dockt ab.
 
 ### 🆘 Verschollene im All (`LOST_CREW` / `spawnLostCrew` / `Game.lostRescued`)
 Fünf Astronaut*innen früherer Programme treiben in Leibniz-Orbits (140 · 320 · 700 · 1400 ·
