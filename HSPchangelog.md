@@ -1408,3 +1408,150 @@ misst die Szene ohne die Kachelgruppe.
   downrange), liegt das Gelände an der Rampe um h0 daneben – die Plattform sitzt
   auf R. An den Rampen ist h0 = 5,8…48,7 m; sichtbar wäre das nur, wenn man aus
   dieser Entfernung genau dorthin schaut.
+
+---
+
+## 2026-08-10 (4) – Nachlese zur Kachelkugel: Rampendeck, Strand, Hangars
+
+Vier Punkte aus einem Bug-Report von Simon. Die ersten beiden sind **Folgefehler
+der Chunked-LOD-Kugel** (Eintrag (3) darüber) und in HSP damit ebenfalls
+vorhanden, sobald die Kugel dort eingebaut ist – die beiden anderen sind reine
+Bauwerks-Größen. Alles in `index.html`.
+
+### 1. Z-Fighting auf dem Rampendeck (BUGFIX)
+
+**Symptom:** »auf lmg rampe gibt es am startkreis einen grafik bug« – Gras und
+Geländeschatten stachen fleckig durch den Beton, das Muster wanderte bei jeder
+Kamerabewegung, und der gelb-schwarze Warnring war stellenweise unterbrochen.
+
+**Ursache:** Die Oberkante der Betonplattform lag auf **exakt y = 0**, und die
+Kachelkugel zeichnet den Boden unter dem Schiff ebenfalls exakt auf die Kugel
+(gemessen R − 0,006 m). Zwei deckungsgleiche Flächen im selben Tiefenpuffer.
+Vorher war das kein Problem, weil die alte Geländescheibe im Boden-Frame bei
+y = 0 lag und der Boden-Anker selbst 3 m unter der Kugel sitzt (`groundLocal`
+= `up · R·0,999995`) – die Scheibe lag also 3 m TIEFER als das Deck.
+
+**Messung** (Deckfläche magenta eingefärbt, Kachelkugel an/aus, LMG-Rampe,
+2560×1800): **27 973 Pixel = 4,4 % der Deckfläche** waren Gras statt Beton.
+
+**Fix:** Neue Konstante neben `DIV_VENT_X`:
+
+```js
+const PAD_DECK_H = 0.35;
+```
+
+In `buildPad` mitheben: `plat.position.y = -1.5 + PAD_DECK_H`, der Warnring
+(`hm.position.y = 0.05 + PAD_DECK_H`) und der Brandfleck
+(`scorch.position.y = 0.09 + PAD_DECK_H`).
+
+- ⚠️ `polygonOffset` hilft **nicht** – three schreibt bei Log-Z `gl_FragDepth`,
+  dann ignoriert die GPU den Offset. Steht genauso beim Strand-Tiefenstreit.
+- ⚠️ Die **Physik bleibt unangetastet**: Die Rakete setzt weiter bei |pos| = R
+  auf und steckt damit 0,35 m im Beton – 0,7 % einer Starship-Länge, und dort
+  ist ohnehin die Flammengrube. Nachgesehen aus 58 m Kameraabstand: nicht
+  erkennbar.
+- Gemessen genügen **0,02 m**, um den Streit zu beenden; 0,35 ist das 17-fache
+  und gleichzeitig eine plausible Betonschürzenhöhe.
+- Gilt für alle drei Rampen (eine Quelle in `buildPad`).
+
+### 2. Der Strand verschwand im Nahbereich der Rampe (BUGFIX)
+
+**Symptom:** »die küste verliert da auf einem stück den strand, von der rampe
+nach osten direkt« – der Sandstreifen war über mehrere Kilometer weg bzw. in
+ausgefranste Querstriche zerlegt, weiter draußen war er wieder vollständig.
+
+**Ursache, zwei Anteile:**
+
+1. **Höhe.** Der Boden-Anker sitzt bei R·0,999995, also **3 m unter der Kugel**;
+   alles in `groundGroup` misst ab dort. Die alte Geländescheibe lag in diesem
+   Rahmen bei y = 0, der Sand bei y = 2 – zwei Meter Luft. Die Kachelkugel
+   zeichnet den Boden dagegen auf die Kugel, also auf **y = +3** (gemessen unter
+   dem Schiff: 3,00). Damit lag der Sand 1 m UNTER dem Gras, und zwar überall
+   dort, wo das Gelände flach ist: in der ebenen Zone um den Anker.
+2. **Sehnendurchhang.** Sichtbar ist von der 40-km-Sandscheibe nur der äußerste
+   Saum (Rand bis ~600 m einwärts; der Rest liegt unter dem Meer bzw. wird von
+   `beachClipU` verworfen). Die nächste Stützstelle sitzt aber 5 km weiter innen,
+   und dazwischen interpoliert das Mesh gerade, während die Kugel wegkrümmt:
+   Die Sehne liegt `20,83·f(f−1)` Meter unter der Kugel, bei f = 0,12 sind das
+   **2,2 m** – dieselbe Größenordnung wie der Abstand zum Gelände.
+
+**Fix A – Randringe.** `ringDiscGeometry(R, rings, segs, edge)` bekommt einen
+optionalen vierten Parameter: zusätzliche Ringe dicht am Rand (Anteile von R).
+
+```js
+const BEACH_EDGE_RINGS = [0.985, 0.995, 0.999];
+```
+
+Nur der **Strand** bekommt sie (vom Meer ist die ganze Scheibe sichtbar, vom
+Sand allein der Saum) – beim Bau des Meshes und in `reanchorGround`s `swap()`.
+Durchhang damit < 0,03 m.
+
+**Fix B – Höhe.** `const BEACH_Y = 3.5;` statt der festen 2 in
+`groundBeach.position.set(41000, …, 0)`. Nach oben ist der Platz eng: Das
+Fern-Meer liegt bei y = 4. 3,5 lässt 0,5 m Luft nach unten UND nach oben.
+
+**Messung** (sichtbare Sandpixel gegen das Maximum bei ausgeblendeter
+Kachelkugel, Kamera 4,2 km über der Küste):
+
+| Rampe | vorher | nachher |
+|---|---|---|
+| LMG-Startplatz | 30,3 % | **99,8 %** |
+| Äquator »Schulhof Süd« | 96,3 % | **100 %** |
+| Polarstation | 67,3 % | **99,9 %** |
+
+Der Äquator-Hafen war schon vorher fast in Ordnung: Seine Uferlinie liegt 5,1 km
+östlich, also außerhalb der ebenen Zone. Gegenprobe, dass kein Sand über dem
+Wasser liegt: mit ausgeblendetem Meer werden **20 367 Sandpixel mehr** sichtbar,
+der Saum bleibt also unter Wasser.
+
+**Fix C – Kosten zurückholen (Optimierung).** Die drei Randringe sind
+3 × 4 000 = 12 000 Scheitel extra, und `wobbleRim` bisektiert je Scheitel:
+17,1 → 23,4 ms je Neuverankerung. `wobbleRim(geo, R, wob, extra, bend, off,
+segs)` bekommt deshalb einen optionalen `segs`-Parameter (Scheitel pro Ring) und
+löst die Bisektion nur noch **einmal je Himmelsrichtung**:
+
+> ρ − R − wob(sin(a)·ρ) − extra = 0, und `sin(a) = y/r` ist für alle Ringe
+> derselben Richtung gleich – der Radius kürzt sich heraus.
+
+4 000 statt 44 000 Bisektionen. Gemessen **27 → 7,8 ms**, also schneller als
+vorher ohne Randringe. Verifiziert gegen den ungecachten Weg: maximale
+Abweichung **0,016 m** (Strand) / **0,023 m** (Meer) – das ist die
+float32-Auflösung bei 40 km, nicht Verfahrensfehler.
+
+### 3. + 4. Montagehallen: Maßstab (WUNSCH)
+
+»bitte mach die Hangars an den Startplätzen etwas größer und vor allem etwas
+höher, sonst sieht es etwas merkwürdig aus, wenn aus so einem kleinen hangar so
+große Raketen kommen« – und an der **Polarstation fehlte die Halle komplett**,
+obwohl von dort seit dem Mechazilla-Ausbau derselbe 120-m-Superheavy startet.
+
+Gemessene Raketenhöhen (Einheiten = Meter): Starship allein **52**,
+Superheavy-Stapel **120**, klassischer dreistufiger Träger **118–171**,
+Extremfall 344. Vorbild fürs Verhältnis ist das echte VAB am Kennedy Space
+Center: 218 × 158 × 160 m für eine 111-m-Saturn V, also gut 1,4× die
+Raketenhöhe.
+
+| Gebäude | vorher (B×H×T) | nachher |
+|---|---|---|
+| LMG-Startplatz, Montagehalle | 70 × **30** × 50 @ (−130, 60) | 104 × **72** × 76 @ (−176, 58) |
+| Äquator, Integrationshalle | 110 × **58** × 80 @ (−320, 0) | 168 × **132** × 124 @ (−370, 0) |
+| Äquator, Kontrollzentrum | 60 × 22 × 40 @ (−180, −120) | 66 × 24 × 44 @ (−180, −140) |
+| Äquator, Hangar | 50 × 18 × 36 @ (−90, 150) | 86 × 54 × 64 @ (−110, 190) |
+| Äquator, Werkstatt | 44 × 14 × 30 @ (−160, 150) | 66 × 36 × 48 @ (−235, 180) |
+| **Polarstation, Montagehalle** | – (gab es nicht) | 112 × 88 × 84 @ (−186, 58) |
+
+Mitgezogen: Crawlerway am Äquator 260 → 300 lang, Mittelpunkt (−170 → −190),
+damit er weiterhin in der Halle endet; die Glaskanzel des Kontrollzentrums auf
+y = 28 (sie steht auf der Wandkrone, also `ht + 4`).
+
+**⚠️ Dazu gehört zwingend das TOR.** `hallAt` setzte an JEDE Halle dieselbe
+6,4 m hohe Tür – ein Scheunentor an einer 60-m-Wand verrät den Maßstab sofort.
+Neu in `hallAt` (Konstante `GATE_F = 0.78` = Toröffnung als Anteil der
+Wandhöhe): Öffnung `min(w·0,46, 46)` breit, seitlicher Rahmen, Sturz, drei
+waagerechte Torsegmente – und die alte Personentür bleibt **daneben** stehen,
+als Größenvergleich. Genau daran liest das Auge die Gebäudehöhe ab.
+
+Positionen sind so gewählt, dass die Hallen außerhalb des Sicherheitszauns
+(r = 104) liegen und die Zufahrt bzw. der Crawlerway am Tor endet – die Rakete
+rollt also sichtbar aus der Halle zur Rampe. An der Polarstation liegt die Halle
+in der Flucht der Schneestangen.

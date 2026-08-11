@@ -399,12 +399,23 @@ Strand und Wald. Die Höhe der gezeichneten Fläche liefert weiterhin
     Aufsetzpunkt, Autopiloten, Bäume und Gischt sehen unverändert dieselbe Höhe; gebogen wird
     nur, was weiter weg ist (1 km → 0,83 m · 20 km → 333 m · 40 km → 1 335 m · 100 km →
     8 392 m). Verifiziert: `terrainMeshH(0,0)` = 0,000 an allen drei Rampen.
-  - **Ring-Tessellierung** (`ringDiscGeometry(R, rings, segs)`, `DISC_RINGS` = 8): Strand und
+  - **Ring-Tessellierung** (`ringDiscGeometry(R, rings, segs, edge)`, `DISC_RINGS` = 8): Strand und
     Fern-Meer waren FÄCHER (`CircleGeometry`, Scheitel nur am Rand) – damit lässt sich keine
     Schüssel darstellen. Ringe **LINEAR** gestaffelt, nicht quadratisch wie `terrainGeometry`:
     Für die Krümmung zählt gleichmäßiger Abstand, der Sehnenfehler ist (Ringabstand)²/(8R)
     = 5,5 m bei 8 Ringen. `wobbleRim` zieht alle Ringe mit demselben Faktor `f0 = r/R` mit –
     der äußerste landet exakt auf der Uferlinie wie beim alten Fächer.
+    - ⚠️ **`edge`** = zusätzliche Ringe DICHT AM RAND, nur für den STRAND (`BEACH_EDGE_RINGS`,
+      s. »Küste«): Sichtbar ist von seiner Scheibe allein der äußerste Saum, und die Sehne bis
+      zum nächsten Ring (5 km) hängt dort 2,2 m durch – genug, um den Sand im Gelände
+      versinken zu lassen. Mit drei Randringen < 0,03 m.
+    - ⚠️⚠️ **`wobbleRim(…, segs)` bisektiert nur EINMAL je Himmelsrichtung.** Gesucht ist
+      ρ mit `ρ − R − wob(sin(a)·ρ) − extra = 0`, und `sin(a) = y/r` ist für alle Ringe
+      derselben Richtung gleich – der Radius kürzt sich heraus. 4 000 statt 44 000
+      Bisektionen, gemessen **27 → 7,8 ms** je Neuverankerung (ohne Randringe waren es
+      17,1 ms, die Randringe sind also *nebenbei* mitfinanziert). Verifiziert gegen den
+      ungecachten Weg: max. Abweichung 0,016 m (Strand) / 0,023 m (Meer) = float32-Auflösung
+      bei 40 km, kein Verfahrensfehler. Ohne `segs` läuft der alte Weg.
   - **Kosten: keine messbaren.** A/B im selben Bild (Median aus 3×25 Frames): Fächer 4,808 ms ·
     8 Ringe 4,788 ms · 4 Ringe 4,756 ms. Die 112 000 zusätzlichen Dreiecke kosten −0,02 ms –
     die Bodenszene ist füllraten-, nicht vertexgebunden. ⚠️ Wer das nachmisst: den
@@ -1216,6 +1227,29 @@ Plattform 8×8 und Crawlerway 30×3), `makeScorchTex` (Brandfleck), `makePadWall
   Punkte – ⚠️ mit geratenen Euler-Winkeln stehen Abspannseile schief, das braucht
   `setFromUnitVectors`.
 - ⚠️ Im Polar-Zweig heißt die Container-Variable `cont`, **nicht `box`** – so heißt der Sammler.
+- ⚠️⚠️ **MASSSTAB DER HALLEN (`hallAt`, `GATE_F`, August 2026).** Die Zahlen sind METER wie
+  überall in der Flugszene: Starship 52, Superheavy-Stapel **120**, klassischer dreistufiger
+  Träger 118–171, Extremfall 344. Die LMG-Halle war 30 m hoch – halb so hoch wie die Rakete,
+  die angeblich darin gebaut wird (»sonst sieht es merkwürdig aus, wenn aus so einem kleinen
+  Hangar so große Raketen kommen«, Simon). Vorbild fürs Verhältnis ist das echte VAB am
+  Kennedy Space Center: 218 × 158 × 160 m für eine 111-m-Saturn V, also gut 1,4×
+  Raketenhöhe. Jetzt: **LMG 104 × 72 × 76 · Äquator-Integrationshalle 168 × 132 × 124 ·
+  Äquator-Hangar 86 × 54 × 64 · Werkstatt 66 × 36 × 48 · Polarstation 112 × 88 × 84.**
+  - ⚠️⚠️ **Die POLARSTATION hatte gar keine Halle** – von dort startet seit dem
+    Mechazilla-Ausbau aber derselbe 120-m-Superheavy wie vom Äquator, die Rakete stand also
+    im Nichts. Sie ist bewusst kleiner als am Äquator (Außenstelle, kein zweiter Bahnhof) und
+    liegt in der Flucht der Schneestangen, die vom Deck herführen.
+  - ⚠️⚠️ **Dazu gehört zwingend das TOR.** `hallAt` setzte an JEDE Halle dieselbe 6,4 m hohe
+    Tür, egal wie groß sie ist – ein Scheunentor an einer 60-m-Wand verrät den Maßstab
+    sofort. Jetzt Öffnung über `GATE_F` = 0,78 der Wandhöhe, Breite `min(w·0,46, 46)`, mit
+    Rahmen, Sturz und drei Torsegmenten; die alte Personentür bleibt DANEBEN stehen, als
+    Größenvergleich. Genau daran liest das Auge die Gebäudehöhe ab.
+  - ⚠️ Die Standorte sind so gewählt, dass die Hallen **außerhalb des Sicherheitszauns**
+    (r = 104) liegen und Zufahrt bzw. Crawlerway am Tor enden – die Rakete rollt sichtbar aus
+    der Halle zur Rampe. Der Äquator-Crawlerway ist dafür 260 → 300 lang (Mitte −170 → −190),
+    die Glaskanzel des Kontrollzentrums sitzt auf `ht + 4` = y 28 (Wandkrone).
+  - ⚠️ Die LMG-Halle steht auch im **Ausblick durchs Hallentor** der Montagehalle
+    (`Flight.buildPad("lmg")`, s. dort) – eine Größenänderung wirkt also an zwei Stellen.
 - **Gitterturm statt roter Kiste** (`lattice()`): 4 Eckstiele + Etagenrahmen + Kreuzverbände
   mit etagenweise wechselnder Neigung. Ein echter Turm ist Luft mit Stahl drin, und die
   Silhouette gegen den Himmel macht den Unterschied.
@@ -1240,9 +1274,26 @@ Plattform 8×8 und Crawlerway 30×3), `makeScorchTex` (Brandfleck), `makePadWall
   das die Botschaft, die auf dem Bild stehen soll. Den Maßstab tragen jetzt die Bauten
   (Gitterturm, Geländer 3,4 hoch, Container, Treppen). In der HALLE bleiben die Figuren – dort
   wird ja auch gearbeitet.
-- ⚠️ **Die Plattform ist mit dem Boden BÜNDIG** (Oberkante y = 0, damit die Rakete bei
-  |pos| = R aufsetzt). Eine Treppe hatte hier nichts zu überwinden und stieg ins Leere –
-  jetzt eine flache Betonschürze. Kabelpritschen laufen NEBEN der Rampe nach Westen, nicht
+- ⚠️⚠️ **Die Plattform liegt `PAD_DECK_H` = 0,35 m ÜBER dem Gelände – NICHT mehr bündig**
+  (August 2026). Sie stand auf exakt y = 0, und die Kachelkugel zeichnet den Boden unter
+  dem Schiff ebenfalls exakt auf die Kugel (gemessen R − 0,006 m): zwei deckungsgleiche
+  Flächen im selben Tiefenpuffer. Das war der »Grafik-Bug am Startkreis« (Bug-Report
+  Simon) – Gras und Geländeschatten stachen fleckig durch den Beton, das Muster wanderte
+  mit der Kamera, und der Warnring war stellenweise unterbrochen. Gemessen (Deckfläche
+  magenta gefärbt, Kachelkugel an/aus): **27 973 Pixel = 4,4 % der Deckfläche**.
+  Vor der Kachelkugel gab es das Problem nicht: Die alte Geländescheibe lag im Boden-Frame
+  bei y = 0, und der Anker selbst sitzt 3 m unter der Kugel (`groundLocal` = `up·R·0,999995`).
+  - ⚠️ **`polygonOffset` hilft NICHT** – three schreibt bei Log-Z `gl_FragDepth`, dann
+    ignoriert die GPU den Offset (dieselbe Lehre wie beim Strand-Tiefenstreit). Also
+    geometrisch lösen, so wie jeder echte Startplatz eine Betonschürze hat.
+  - ⚠️ **Die PHYSIK bleibt unangetastet:** Die Rakete setzt weiter bei |pos| = R auf und
+    steckt damit 0,35 m im Beton – 0,7 % einer Starship-Länge, und dort ist ohnehin die
+    Flammengrube. Aus 58 m Kameraabstand nicht erkennbar. Gemessen genügen 0,02 m; 0,35 ist
+    das 17-fache.
+  - ⚠️ Warnring (y = 0,05) und Brandfleck (y = 0,09) müssen die Stufe MITGEHEN, sonst
+    liegen sie unter dem Deck und sind weg.
+- ⚠️ Eine Treppe hatte hier nichts zu überwinden und stieg ins Leere – jetzt eine flache
+  Betonschürze. Kabelpritschen laufen NEBEN der Rampe nach Westen, nicht
   quer übers Deck (dort schnitten sie durch Warnstreifen und Geländer).
 - **⚠️ FLAME DIVERTER (Flammengraben) an »Schulhof Süd« und Polarstation** (`padHasDiverter`,
   `DIV_VENT_X` = 34): Was passiert eigentlich mit dem Abgasstrahl, wenn er auf den Boden trifft?
@@ -1276,6 +1327,27 @@ Plattform 8×8 und Crawlerway 30×3), `makeScorchTex` (Brandfleck), `makePadWall
     1 + 2,2·Intensität, kürzere Lebensdauer (1,2–2,4 s), kleinere Sprites, und am Boden nur EIN
     Düsen-Partikel je Frame statt drei. Gemessen: `frame()` an der Rampe 0,53 ms.
 - **Küste:** ALLE Rampen liegen am Meer – `Flight.groundGroup` (Basis **X=Ost/Y=hoch/Z=SÜD** via `makeBasis`; ⚠️ {Ost,hoch,Nord} wäre LINKSHÄNDIG = Spiegelmatrix → setFromRotationMatrix kippt die Rampe! Gilt auch für `padGroup`; Mesh-Koordinaten: +Z=Süd, LZ bei z=−260, Mechazilla bei z=+34) enthält `groundBeach` (Sand ab ~1 km Ost; das LAND kommt aus der Kachelkugel und hängt am Planeten, nicht am Anker), `groundSea` (Ozean ab ~1,5 km Ost – Küste liegt bewusst NAH an den Rampen, Meerblick!) und `seaPatch`. Baum-Sperrzone Richtung Strand: ex < 700. ⚠️ Der Sand wird unter Wasser weggeschnitten (`beachClipU`) und der Seegrund abgesenkt – warum, steht im Ozean-Abschnitt unter »Fünfte Flimmer-Ursache«.
+  - ⚠️⚠️ **Die Sandscheibe liegt auf `BEACH_Y` = 3,5 – NICHT mehr auf 2** (August 2026).
+    Der Boden-Anker (`groundLocal`) sitzt bei R·0,999995, also **3 m unter der Kugel**, und
+    alles in `groundGroup` misst ab dort. Die alte Geländescheibe lag in diesem Rahmen bei
+    y = 0, der Sand bei 2 – zwei Meter Luft. Die Kachelkugel zeichnet den Boden dagegen auf
+    die KUGEL, also auf y = +3 (gemessen unter dem Schiff: 3,00). Damit lag der Sand 1 m
+    UNTER dem Gras, und zwar genau dort, wo das Gelände flach ist: in der ebenen Zone um den
+    Anker. Symptom (Bug-Report Simon): »die Küste verliert direkt östlich der Rampe den
+    Strand« – über Kilometer kein Sand, davor und danach ausgefranste Querstriche.
+    ⚠️ Nach oben ist der Platz eng: Das Fern-Meer liegt bei y = 4. **3,5 lässt 0,5 m Luft
+    nach unten UND nach oben.** Wer höher will, muss das Meer mitheben – und das hängt an
+    `seaHeight`, `uLift` und der Wasserungs-Prüfung.
+  - ⚠️⚠️ **Dazu gehören die RANDRINGE `BEACH_EDGE_RINGS` = [0,985 · 0,995 · 0,999]**
+    (vierter Parameter von `ringDiscGeometry`, s. dort): Sichtbar ist von der 40-km-Scheibe
+    nur der äußerste Saum, die nächste Stützstelle sitzt aber 5 km weiter innen – die Sehne
+    dazwischen hängt `20,83·f(f−1)` Meter durch, bei 600 m einwärts **2,2 m**. Nur der
+    STRAND bekommt sie (vom Meer ist die ganze Scheibe sichtbar).
+    Gemessen (sichtbare Sandpixel gegen das Maximum bei ausgeblendeter Kachelkugel):
+    **LMG 30,3 → 99,8 % · Äquator 96,3 → 100 % · Polar 67,3 → 99,9 %.** Der Äquator war
+    schon vorher fast in Ordnung – seine Uferlinie liegt 5,1 km östlich, also außerhalb der
+    ebenen Zone. Gegenprobe, dass nichts über dem Wasser liegt: mit ausgeblendetem Meer
+    werden 20 367 Sandpixel MEHR sichtbar.
 - **⚠️ Die Bodenszene folgt dem SCHIFF, nicht der Rampe** (`Flight.reanchorGround(dir, key)`). Vorher hing sie starr am Startplatz: wer nach einem Wiedereintritt 1000 km entfernt wasserte, sah nur die nackte Planetenkugel – ein flaches türkises Nichts. `frame()` verankert neu, sobald der Bodenpunkt weiter als `max(700, min(12000, alt·0,30))` vom Anker weg ist und alt < 22 km. Drei Ausprägungen (`Flight.groundMode`), aus `landH` bestimmt:
   - ⚠️⚠️ **Die Schwelle MUSS mit der Höhe schrumpfen** – das war die zweite Hälfte des »Bellyflop crasht je nach Landeplatz«-Bugs. Der ANKER liegt auf y = 0 und alles Relief wird relativ dazu gezeichnet; Physik und Autopiloten messen dagegen die Höhe über der KUGEL. Beides stimmt nur überein, solange der Anker unter dem Schiff sitzt. Mit den alten festen 12 km lag er in hügeligem Gelände im Median **220 m**, im 90. Perzentil **700 m**, im Extremfall **2 km** daneben (gemessen über 300 Zufallspaare auf Land mit Relief). Worst Case verifiziert: Anker im Tal (604 m), Schiff 11 km weiter auf einem Grat (2350 m) → das Starship tauchte schon bei **1743 m** in den sichtbaren Hang, der Flip zündete planmäßig erst bei 240 m über der Kugel = **1,5 km im Berg**. Genau das sah wie »Landing Burn zu spät« aus. Mit 30 % der Höhe ist der Anker unter 3 km Höhe immer näher als 900 m, also **innerhalb der ebenen Zone der Kachelkugel** – der sichtbare Boden unter dem Schiff liegt dann exakt auf der Kugel (Raycast gegen das echte Mesh: 243 m bei HUD-Höhe 240 m, vorher 0 Treffer = Schiff unter der Oberfläche).
   - Kosten der engeren Schwelle: 5 statt 2 Neu-Verankerungen pro Wiedereintritt, **31 ms für den ganzen Abstieg** (Binnenland ~4 ms pro Stück, offener Ozean ~0). Der teure Fall ist die Küste (~40 ms, Küstentabelle) – aber dort geht `terrainH` ohnehin gegen 0, weil Berge mit dem Abstand vom Ufer wachsen. Der Fehler war also genau dort groß, wo das Nachführen billig ist.
