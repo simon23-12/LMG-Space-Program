@@ -1727,6 +1727,17 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
     die Linie des letzten Flugs sonst nie zurücksetzen.
   - Kosten gemessen: **0,02 ms je `predict()`** (das selbst 4,4 ms braucht), ohne
     Booster exakt 0.
+- ⚠️⚠️ **»Booster noch unterwegs?« heißt `!b.doneT` – NIE eine Liste von Zuständen.**
+  Der Warp-Deckel in `step()` prüfte `state!=="landed" && state!=="crashed"`, und
+  ausgerechnet **`caught`** fehlte darin: Nach einem geglückten Mechazilla-Fang blieb der
+  Deckel für den REST DES FLUGES stehen, im Orbit ging nur noch 50× und im Bild stand
+  endlos »Booster-Landung läuft« (Bug-Report Simon). `doneT` setzen alle drei Ausgänge
+  (landed, caught, crashed) und sonst nichts – beim Erweitern kann es also nicht wieder
+  vergessen werden. Dieselbe Korrektur im Guard von `warpToEvent` (dort stand
+  `state!=="landed"`, ein gecatchter Superheavy sperrte also auch den Zeitsprung ⏭).
+  Verifiziert: gecatcht/gelandet/gecrasht → 100 000× · noch unterwegs → 50× · kein Booster
+  → 100 000×. Ein Booster mit aufgegebenem Ziel (`missed`) bremst weiterhin – er landet ja
+  noch irgendwo.
 - **Booster-Cam:** 380×230, Landing Burn/caught zoomt auf `min(420, 130+0.9·vrel)` raus (geglättet via `b.camDist`, flacher Winkel 0.07) – Cinematic-Shot. Neue States boostback/caught im Label.
   - ⚠️ **Beim Landing Burn gehört das ZIEL mit ins Bild.** Die Kamera blickt dann nicht mehr auf die Booster-Mitte, sondern auf `lerp(booster, b.tgt, 0.55)`, und der Abstand wächst auf mindestens `Abstand·1,25 + 50` (50° Bildhöhe ⇒ Spanne/0,93, plus Rand), gedeckelt bei 600. Vorher lag die Barge bei 204 m Resthöhe knapp UNTER dem Bildrand: Man sah eine Rakete über leerem Wasser schweben, und im nächsten Moment stand sie – genau der Moment, für den das Fenster da ist, fiel heraus. Gilt genauso für LZ und Mechazilla-Arme.
   - ⚠️⚠️ **…aber NUR, solange das Ziel auch hineinpasst** (`f = 1 − clamp((Abstand−260)/260)`, blendet die Ziel-Einrahmung über 260 → 520 m aus). Der 600er-Deckel trägt bei 50° Bildhöhe rund **440 m** Spanne; wer zu spät trennt, landet aber kilometerweit daneben. Dann schaute die Kamera auf einen Punkt weit VOR dem Booster: leerer Boden, Rakete außerhalb des Bildes, während die Statuszeile »LANDING BURN · Höhe 12 m« meldete (Bug-Report Simon mit Screenshot). Nachgerechnet für den gemessenen Fall (Ziel 28,1 km weg): Blickpunkt 15,4 km vor dem Booster, Winkel Booster↔Kameraachse **87,8°** bei 37,7° halbem Öffnungswinkel – der Booster war also wirklich draußen, kein Auflösungsproblem. Verifiziert über die echte Frustum-Prüfung: Fehlanflug 28 km → 5/5 Landing-Burn-Frames zeigen den Booster (camDist 144–147 m); Normalanflug → 3/3 Frames zeigen **Booster UND Ziel** (camDist 202–210 m), also unverändert der alte Cinematic-Shot.
@@ -1795,7 +1806,46 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
   Tauschgeschäft, sondern ein Automat.
   ⚠️ Freigeschaltet mit Tech `crewed` (vorher gibt es niemanden, der fliegt),
   gesperrt in der Sandbox und für `gestrandet`/`verschollen`.
-- **Crew-Kader:** `Game.roster` (6 feste Astronaut*innen, `ROLES` pilot/ing/sci, `XP_LEVELS`). Auswahl in `Flight.start` (bereit + wenigste Flüge), Boni via `Flight.crewLvl(role)`: Pilot +8 %/Lvl Agilität, Ing −4 %/Lvl Sprit (`fuelEff`), Sci +10 %/Lvl Experimente. XP in `settleCrewAndAssets()` (endFlight). Im All zurückgelassen → `status:"gestrandet"` + Wrack-Asset.
+- **Crew-Kader:** `Game.roster` (8 feste Personen, `ROLES` pilot/ing/sci/**tourist**, `XP_LEVELS`). Boni via `Flight.crewLvl(role)`: Pilot +8 %/Lvl Agilität, Ing −4 %/Lvl Sprit (`fuelEff`), Sci +10 %/Lvl Experimente. XP in `settleCrewAndAssets()` (endFlight). Im All zurückgelassen → `status:"gestrandet"` + Wrack-Asset.
+  - ⚠️⚠️ **Die Auswahl steckt in `pickCrewFor(stack)` – EINE Quelle für Flug UND Halle.**
+    Sie stand früher nur in `Flight.start`; seit die Halle den Δv-Bonus der
+    Ingenieur*innen anzeigt (s. »Δv-Bonus der Crew«), braucht sie dieselbe Auswahl.
+    Eine nachgebaute zweite Fassung wäre irgendwann abgewichen und hätte eine Zahl
+    versprochen, die der Flug nicht hält. Reihenfolge: erst die im VAB handverlesenen
+    Namen (`Game.crewPick`), dann Rollen-Rotation pilot→sci→ing nach wenigsten Flügen.
+    `Game.roster` wird dabei NICHT verändert (`free` ist eine Kopie).
+### 🧳 Weltraumtourismus (`ROLES.tourist` / `TOURIST_FEE` / `touristBonus`)
+Zwei zahlende Gäste im Kader: **Dennis** und **Anousheh** – benannt nach den echten
+ersten Weltraumtouristen (Dennis Tito 2001, Anousheh Ansari 2006). Sie bringen **Geld
+statt Wissenschaft**: Aufschlag `0,15·(1+Level)` auf jede Missionsprämie.
+- ⚠️⚠️ **ADDITIV je Gast**, anders als pilot/ing/sci (dort zählt nur das BESTE Level –
+  dort arbeitet ja auch nur eine Person an derselben Aufgabe). Zwei Passagiere zahlen
+  zwei Fahrpreise. Gemessen bei Grundpreis 900 🪙: ohne Gast 900 · 1 Neukund*in 1035 ·
+  1 IKONE 1710 · 2 Neukund*innen 1170 · 2 IKONEN 2520.
+- ⚠️⚠️ **Ein Gast wird NIE automatisch mitgeschickt** (`pickCrewFor` füllt nur mit
+  pilot/sci/ing auf). Er ist kein Besatzungsmitglied, sondern belegt einen echten
+  Sitzplatz – **`crewCapacity` bleibt unangetastet**, eine Fachkraft muss also zu Hause
+  bleiben. Genau das ist die Entscheidung, um die es geht; automatisch mitgeschickt
+  würde er jeden Flug verteuern und der Crew die Plätze wegnehmen.
+- ⚠️ Der Sockel `1+lvl` sorgt dafür, dass sich auch ein brandneuer Gast lohnt – sonst
+  wäre ausgerechnet der erste Tourismusflug ein Verlustgeschäft.
+- ⚠️ **`missionCash(m, crew)`** nimmt die Crew optional entgegen und kennt zusätzlich
+  `m.cash` (überschreibt `300 + sci·20`; ohne das wären die Tourismus-Missionen mit
+  ihren `sci:0` bei 300 🪙). Die Missionskarte in der Zentrale kennt die Mannschaft
+  noch nicht und zeigt den Grundpreis – Toast und Flugbericht weisen den Gast-Aufschlag
+  **getrennt** aus (`statTourCash`), sonst steht dort eine unerklärte andere Zahl.
+- Eigene Stufennamen (`TOURIST_LEVELS`, über `levelName(a)`): Neukund*in →
+  Wiederholungsgast → Stammgast → Vielflieger*in → Prominenz → IKONE. »Rekrut*in« passt
+  nicht zu jemandem, der für den Flug bezahlt, und die Staffel erklärt zugleich, warum
+  ein erfahrener Gast mehr einbringt (bekannt, bringt Sponsoren und Publikum mit).
+- Ausbildung 🎓 gilt auch für Gäste (dieselben 310 🧪) – Tito und Ansari haben ebenfalls
+  monatelang trainiert.
+- Missionen `tourist1` (Leibniz-Orbit, 900 🪙, req `land`) und `tourist2` (Monti-Orbit,
+  2600 🪙, req `tourist1`+`montiOrb`), beide `sci:0`; Zustandsfeld `tourists` aus
+  `touristsAboard(this.crewObjs)`. ⚠️ Freigeschaltet erst nach »Sichere Rückkehr«: Wer
+  Gäste mitnimmt, muss vorher bewiesen haben, dass er Menschen wieder herunterbringt.
+- ⚠️ `migrateGame` reicht Bestands-Saves die beiden Gäste nach – über den NAMEN, nicht
+  über die Kaderlänge (die wächst auch durch gerettete Verschollene, s. LOST_CREW).
 - **Funknetz:** `commCheck(stack,pos,t)` – bemannt immer ok; Sonde: Leibniz-SOI ok, sonst Antenne nötig + `commRelays()` (1 = inneres System <2.6e10 m Sonnenabstand, 3 = Newton). Ohne Signal: `commDead` blockt Rotation/Schub/Z/X. Relais = Sat mit Antenne+Solar via [N] (`Game.relays`).
 - **Anomalien:** `ANOMALIES` (8 Stück, `dir` = Einheitsvektor körperfest). Leuchtfeuer-Meshes (`anomalyMeshes`) pro Frame auf Oberfläche. Entdeckung in `onLanded(b)`: Winkel < 0,25 rad. `Game.anomaliesFound`.
 - **LMG-Flaggen (»erobern«):** `Game.flags` = `[{body:<SCHLÜSSEL>, dir:[x,y,z]}]`. ⚠️ Gespeichert wird der Schlüssel aus `BODY_BY_NAME()` ("MONTI"), NICHT `b.name` – sonst findet `start()` den Körper beim Laden nicht wieder; dafür gibt es `bodyKey(b)`. `Flight.start()` baut alle Meshes neu (`flagObjs`, positioniert pro Frame wie die Anomalien), Sandbox/Tutorial bekommen eine leere Liste. Mission `flagMonti` (req montiLand), Sektion »🚩 LMG-Flaggen« in der Missionszentrale.
@@ -1953,6 +2003,28 @@ Statt einfarbiger Kugel eine Photosphäre, alles analytisch (kein Texel Speicher
   - ⚠️ `VAB.bayError` wiegt deshalb ALLES, was per `cargoInStarship` im Rumpf reist, gegen
     `bay` (2500 kg) – sonst wären Bucht-Teile im Starship Teile ohne Höhe UND ohne
     Massengrenze. Der Rover belegt den Frachtraum weiterhin allein.
+  - ⚠️⚠️ **`cargoInStarship(stack, id, idx)` ist POSITIONSABHÄNGIG** (August 2026): Ein Teil
+    reist nur dann im Frachtraum, wenn das Starship in DERSELBEN Stufe steht (`sameStage`
+    prüft, ob zwischen beiden Indizes eine Stufengrenze liegt). Vorher genügte, dass
+    IRGENDWO im Stapel ein Starship mit Frachtraum steckt – die Stapelposition war völlig
+    egal. Genau das war der »Solarpanele im Starship dabei, aber [I] nimmt sie nicht«-Bug
+    (Bug-Report Simon): Die beiden Panele standen am unteren Ende der Stückliste, also
+    UNTER dem Superheavy und damit in Stufe 1. Die Halle meldete trotzdem »📦 Im Rumpf:
+    Solarpanele, Solarpanele«, und bei der Stufentrennung flogen sie mit dem Booster davon.
+    Nachgerechnet an genau seiner Rakete (Screenshot): Gesamtmasse **44,57 t** und
+    Leergewicht **9,07 t** aufs Kilo, Stufe 1 **29,87 t** = Superheavy 29,60 + Gitterflossen
+    0,15 + **2 × Solarpanel 0,06**, Stufe 2 exakt **14,70 t** = Starship allein.
+    ⚠️ Der **Index** ist Pflicht: Bei zwei gleichen Teilen (»solar«, »solar«) kann eines im
+    Rumpf reisen und das andere nicht – ohne Index bekämen beide dieselbe Antwort. Alle
+    ~10 Aufrufstellen geben ihn mit. Kein Zyklus (`cargoInStarship` → `isStageBreak` →
+    `autoSepIdx` → `isRadial`). Kosten gemessen: `stackHeight` 2,57 µs auf einem
+    9-Teile-Stapel gegen 43 µs für einen ganzen `Flight.step`.
+  - ⚠️ Dazu ein **Warnkasten in der Halle** (»… reist NICHT im Frachtraum«, `VAB.renderInfo`
+    unter »Frachtraum«): Ohne ihn sieht man nur, dass der Frachtraum leer ist, nicht warum.
+  - ⚠️ …und `installModule` nennt nicht mehr stur `open[0]`, sondern das Modul, von dem am
+    MEISTEN an Bord ist (Sortierung nach `miss.length − needs.length`, nicht nach
+    `miss.length` – mit einem von zwei Panelen fehlt der Solarfarm genau ein Teil, dem
+    Labormodul aber auch) und sagt, was genau fehlt.
 - ⚠️ **Der Frachtraum ist begrenzt** (`PARTS[..].bay` in kg, geprüft von `VAB.bayError` über `capError`): Starship **2500 kg** (≈ 11 »Werbefunk«), Tanker-Starship **0** – bei ihm sind da die Tanks, Satelliten stapeln sich (mit eigener Fehlermeldung abgelehnt). Vorher war die Kapazität unbegrenzt, weil Sats im Frachtraum weder Höhe noch Masse-Limit sahen. Füllstand steht als Sektion »Frachtraum« im VAB-Info-Panel.
 - **Crew-Auswahl im VAB:** Karriere + bemannter Stack → Sektion »Crew-Auswahl (n/cap)« im Info-Panel (`VAB.toggleCrew`, `Game.crewPick`, migrateGame legt Array an; gestrandete ausgegraut). `Flight.start` besetzt ERST die gewählten Namen, Restplätze wie gehabt automatisch (Rollen-Rotation). crewPick wird beim Rendern um nicht-bereite Namen bereinigt.
 
@@ -2213,6 +2285,35 @@ Ein Ring mit acht Strahlern: vier leuchten am Rumpf nach OBEN, vier nach UNTEN. 
   wären sie nach jeder Stufentrennung weg. Bei leerer Batterie schaltet `step()` sie ab.
 - Die acht Linsen (`name:"lampLens"`, eigenes MeshBasicMaterial) färbt `setLamps` um
   (dunkelgrau ↔ warmes Weiß) – sichtbar auch dort, wo gerade nichts angeleuchtet wird.
+
+### 💡 Bordscheinwerfer des Starships (`lamps:true` / `SHIP_LAMPS`)
+Vier bündig in die Hülle eingelassene Leuchten, geschaltet mit demselben **[⇧L]** und aus
+demselben Strom-Posten (0,4 ⚡/s) wie der Ring – Flag `lamps:true` an `starship` und
+`starshipTank` (wie `solar:<n>`/`navcomp`/`raptor` auch). `hasLamps()` prüft es mit,
+`setLamps` hat dafür eine gemeinsame Fabrik `spot(rad, y, a, dir, intens)`.
+- ⚠️⚠️ **Alle Leuchten auf der LEE-Seite (−Z), niemals auf dem gekachelten Bauch.** Dort
+  steht beim Wiedereintritt das Plasma an – beim echten Starship wird auf der
+  Hitzeschildseite deshalb nichts montiert. Die Kacheln decken +Z ± 0,42π ab, in der
+  Azimut-Zählung des Meshes (x = cos a, z = sin a) also a ∈ [−0,79 … 2,89]; `SHIP_LAMPS`
+  liegt um 3π/2 und damit sicher außerhalb. Gemieden werden außerdem die Flaps (Heck
+  0,01–0,21 · Bug 0,715–0,845) und die Bullaugen (0,52–0,66).
+- ⚠️ `SHIP_LAMPS` ist die EINE Quelle für Mesh (`buildPartMesh`, `case "starship"`) und
+  Licht (`setLamps`) – laufen sie auseinander, leuchtet es neben den Gehäusen aus dem
+  Nichts. Die Blende ragt 0,12 Einheiten heraus (≈ 4 cm im Maßstab), stört also weder
+  Anströmung noch Umriss; die Linse heißt `lampLens`, damit `setLamps` sie umfärbt.
+  ⚠️ Ihr Material wird PRO SCHIFF erzeugt (kein Singleton) – sonst leuchten alle Starships
+  der Szene mit, dieselbe Falle wie bei der EVA-Stirnlampe.
+- ⚠️⚠️ **Intensität 3,5 statt der 4,5 des Rings – gemessen.** Der Ring sitzt an dunklen
+  Bauteilen, der Starship-Rumpf ist poliertes Blech und steht oft schon im Sonnenlicht.
+  Silhouette per Magenta-Maske isoliert, Mittelwert der Rumpfpixel / Anteil reinweißer:
+  4,5 → Nachtfaktor **2,91** bei 0,002 % ausgebrannt auf der Rampe, aber **2,29 %** im
+  Orbit · **3,5 → 2,47 / 0 % / 1,62 %** · 2,8 → 2,19 / 0 / 1,46 · 2,2 → 1,94 / 0 / 1,27.
+  (Ohne Licht: Rampe 3,2 · Orbit 55,9 bei 0,13 % weiß.) Die letzte Stufe kauft 0,44 Punkte
+  Nachtwirkung für 0,67 Prozentpunkte Weiß – schlechtes Geschäft, ohne Tonemapping ist bei
+  255 Schluss.
+- Kosten: 4 SpotLights, gemessen **−0,14 ms** gegen ohne (also im Rauschen; deckt sich mit
+  »8 Strahler +0,03 ms« beim Ring). Die ZAHL der Lichter bleibt der einzige echte
+  Kostenfaktor – deshalb vier statt acht.
 
 ### 🔦 Stirnlampe der Astronaut*innen ([⇧L] bei EVA)
 Gehäuse und Linse gehören zu `buildAstronaut` (auch die Hallen-Belegschaft trägt sie – ein
@@ -2755,6 +2856,39 @@ länger als der Kern, schieben sie den Rest allein.
   (5 Fälle, inkl. Booster+SRB in derselben Stufe und Kern, der VOR den Boostern leer
   ist). Beispiel Sondenkapsel + Tank M + »Floh«: ohne Booster 4360 · ×2 5540 · ×4 6077 –
   der abnehmende Zugewinn ist die mitgeschleppte Leermasse, didaktisch genau richtig.
+
+#### 🔧 Dritte Zeile: Δv-Bonus der Crew (`crewFuelEff` / `coreFuelEff`)
+»+X m/s dank Astronaut Y« unter dem Δv jeder Stufe (Wunsch Simon) – und dieselbe Zahl
+als eigene HUD-Zeile »🔧 davon Crew-Bonus«.
+- **Warum das überhaupt als Δv ausdrückbar ist:** Der Bonus regelt den VERBRAUCH
+  (`fuelLeft -= thrust·throttle/(isp·g₀·fuelEff)·dt`). Ein um `fuelEff` kleinerer
+  Massenstrom bei gleichem Schub IST ein um `fuelEff` größerer spezifischer Impuls –
+  Ziolkowski skaliert damit **exakt linear** mit (dasselbe Massenverhältnis, nur
+  `isp·eff`). Gemessen gegen einen echten Brand (∫ Schub/m dt, schwerkraftfrei, Kapsel
+  + Tank M + Vakuumtriebwerk, Ingenieur auf LEGENDE = ×1,20): **3234,1 gegen angezeigte
+  3233,9 m/s** ohne, **3880,6 gegen 3880,7** mit; Brenndauer 158,0 → 189,5 s.
+- ⚠️⚠️ **`coreFuelEff` gewichtet nach dem IMPULS-Anteil (Treibstoffmasse × Isp), NICHT
+  nach dem Schubanteil.** Der Bonus wirkt nur auf den Flüssigtank – Feststoff brennt mit
+  fest verdrahteten 220 s ab –, `stageDeltaV` fasst aber beides zu EINEM Kern mit
+  gemitteltem Isp zusammen. Der erste Wurf nahm den Schubanteil und lag grob daneben:
+  an Kapsel + Tank M + »Böller« + Vakuumtriebwerk brachte der echte Brand **+451,6 m/s**,
+  die Schubgewichtung sagte **127,7**, die Impulsgewichtung **445,0**. Grund: Ein
+  Feststoffbooster feuert seinen Schub in kurzer Zeit ab, während das Flüssigtriebwerk
+  noch minutenlang weiterbrennt. Reiner Feststoff → Bonus exakt 0 (gemessen und
+  angezeigt), reine Flüssigstufe → exakt `eff`.
+- `VAB.segStats` liefert dafür **`ispLiq`** (Isp NUR der Flüssigtriebwerke); `isp`
+  mittelt seit jeher über Flüssig UND Feststoff und bleibt unangetastet.
+- ⚠️ Gerechnet wird mit der Mannschaft, die WIRKLICH mitfliegt (`pickCrewFor`), nicht
+  mit dem besten Kopf des Kaders. Genannt wird nur die BESTE Fachkraft – der Bonus ist
+  das Maximum der Level, keine Summe; zwei Namen würden behaupten, die zweite Person
+  trage auch etwas bei. Im 224 px schmalen Info-Panel steht dahinter der Stufenname
+  statt der Sternenkette (`⭐⭐⭐⭐⭐` bricht die Zeile um).
+- ⚠️ Die Prozentzahl im Text ist der VERBRAUCH (`1 − 1/eff` = 17 %), nicht der
+  Δv-Zuwachs (20 %).
+- ⚠️ Das **HUD** enthält den Bonus jetzt IN der Zeile »Δv (Stufe)«: Vorher rechnete sie
+  mit dem rohen Isp und meldete systematisch zu wenig – ausgerechnet für die Crew, die
+  den Bonus mitbringt. Gewichtet wird dort nach dem RESTvorrat, der Bonus schrumpft also
+  mit dem Flüssigtank. Verifiziert: Halle und HUD zeigen dieselben Zahlen.
 
 #### ♻️ Zweite Zeile: Δv MIT Bergung (`BOOSTER_RESERVE` / `boosterReserve`)
 Die Δv-Zahl einer Stufe war immer der **Wegwerf-Wert** – sie verheizt den Tank bis auf den

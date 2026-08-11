@@ -1427,14 +1427,37 @@ const PARTS = {
      die dafür in zwei Halbschalen aufklappt (s. buildPartMesh »starship« und
      `hasDockPort`). Eine »Klette« obendrauf war doppelt gemoppelt und stand
      einem Schiff im Weg, das in echt genau dafür gebaut ist. */
-  starship:{name:"Starship",                 type:"starship", mass:5200, fuel:9500, thrust:1450000, isp:365, w:14,h:52, tech:"starshipT", charge:900, flaps:true, bay:2500, raptor:true, navcomp:true, solar:2, dockPort:true,
-           info:"Das ultimative Schiff: 6 Crew ODER große Nutzlast, Hitzeschutz-Kacheln, Bellyflop-Landung mit <b>[C]</b> (mindestens 200 m Höhe!).<br>Frachtraum: 2,5 t Satelliten (PEZ-Dispenser, seitlicher Auswurf mit <b>[N]</b>) – oder EIN Rover, der ihn allein füllt.<br><b>Docking-Port in der Nase:</b> Zum Andocken klappt sie in zwei Halbschalen auf – damit lässt sich die »Große Pause« auch mit dem Starship ausbauen <b>[L]</b>, <b>[I]</b>.<br>Bordcomputer für Planeten-Transfers ist eingebaut. Batterie 900 ⚡ und fest eingebaute Solarpanele (+6 ⚡/s im Sonnenlicht) – nichts auszufahren."},
-  starshipTank:{name:"Tanker-Starship",      type:"starship", mass:4400, fuel:16000, thrust:1450000, isp:365, w:14,h:52, tech:"starshipT", charge:400, tanker:true, bay:0, raptor:true, navcomp:true, solar:1, dockPort:true,
-           info:"Starship ohne Flaps, dafür voller Tanks: Im Orbit parken (Flug dort beenden) – dort heißt er dann »Tanker ⛽ #1«, »#2« … und ist mit <b>[Z]</b> anwählbar. Jedes Schiff tankt bei ihm auf (< 60 m, < 4 m/s), und zwar genau so viel, wie er noch HAT – der Rest bleibt im Orbit stehen. Wer selbst einen Tanker fliegt, kann umgekehrt andere Tanker und geparkte Schiffe volltanken.<br>Unbemannt, keine Bellyflop-Landung, KEIN Frachtraum – da sitzen die Tanks! Docking-Port in der Nase wie beim großen Bruder. Batterie 400 ⚡ und fest eingebaute Solarpanele (+3 ⚡/s im Sonnenlicht)."}
+  starship:{name:"Starship",                 type:"starship", mass:5200, fuel:9500, thrust:1450000, isp:365, w:14,h:52, tech:"starshipT", charge:900, flaps:true, bay:2500, raptor:true, navcomp:true, solar:2, lamps:true, dockPort:true,
+           info:"Das ultimative Schiff: 6 Crew ODER große Nutzlast, Hitzeschutz-Kacheln, Bellyflop-Landung mit <b>[C]</b> (mindestens 200 m Höhe!).<br>Frachtraum: 2,5 t Satelliten (PEZ-Dispenser, seitlicher Auswurf mit <b>[N]</b>) – oder EIN Rover, der ihn allein füllt.<br><b>Docking-Port in der Nase:</b> Zum Andocken klappt sie in zwei Halbschalen auf – damit lässt sich die »Große Pause« auch mit dem Starship ausbauen <b>[L]</b>, <b>[I]</b>.<br>Bordcomputer für Planeten-Transfers ist eingebaut. Batterie 900 ⚡ und fest eingebaute Solarpanele (+6 ⚡/s im Sonnenlicht) – nichts auszufahren.<br>Vier <b>Bordscheinwerfer</b> sind bündig in die Hülle eingelassen (Lee-Seite, nie auf den Hitzeschutz-Kacheln) – mit <b>[⇧L]</b> an, 0,4 ⚡/s."},
+  starshipTank:{name:"Tanker-Starship",      type:"starship", mass:4400, fuel:16000, thrust:1450000, isp:365, w:14,h:52, tech:"starshipT", charge:400, tanker:true, bay:0, raptor:true, navcomp:true, solar:1, lamps:true, dockPort:true,
+           info:"Starship ohne Flaps, dafür voller Tanks: Im Orbit parken (Flug dort beenden) – dort heißt er dann »Tanker ⛽ #1«, »#2« … und ist mit <b>[Z]</b> anwählbar. Jedes Schiff tankt bei ihm auf (< 60 m, < 4 m/s), und zwar genau so viel, wie er noch HAT – der Rest bleibt im Orbit stehen. Wer selbst einen Tanker fliegt, kann umgekehrt andere Tanker und geparkte Schiffe volltanken.<br>Unbemannt, keine Bellyflop-Landung, KEIN Frachtraum – da sitzen die Tanks! Docking-Port in der Nase wie beim großen Bruder. Batterie 400 ⚡ und fest eingebaute Solarpanele (+3 ⚡/s im Sonnenlicht), dazu vier <b>Bordscheinwerfer</b> mit <b>[⇧L]</b> – beim Andocken im Dunkeln Gold wert."}
 };
 /* Radialteile (Flossen, Seitenbooster): hängen seitlich am Nachbartank
    und belegen KEINE eigene Höhe im Stack – wie in echt. */
 function isRadial(id){ const t = PARTS[id] && PARTS[id].type; return t==="fin" || t==="sideboost" || t==="gridfin" || t==="legs"; }
+/* ---------- 💡 Eingebaute Bordscheinwerfer des Starships (`lamps:true`) ----------
+   EINE Quelle für das Mesh (buildPartMesh »starship«) und für die echten
+   SpotLights (Flight.setLamps) – laufen die auseinander, leuchtet es neben den
+   Gehäusen aus dem Nichts. Geschaltet werden sie mit **[⇧L]**, gemeinsam mit dem
+   Scheinwerferring; Strom kostet der ganze Satz denselben Posten (s. step()).
+   ⚠️⚠️ ALLE Leuchten sitzen auf der LEE-Seite (−Z) – niemals auf dem gekachelten
+   BAUCH. Das ist kein Geschmack, sondern dieselbe Logik, nach der beim echten
+   Starship auf der Hitzeschildseite nichts montiert wird: Dort steht beim
+   Wiedereintritt das Plasma an, eine Lampe wäre nach dem ersten Mal weg. Die
+   Kacheln decken +Z ± 0,42π ab, das entspricht in der Azimut-Zählung dieses
+   Meshes (x = cos a, z = sin a) a ∈ [−0,79 … 2,89] – die Werte hier liegen alle
+   um 3π/2 herum und damit sicher außerhalb.
+   ⚠️ `u` ist die Höhe als Anteil der Bauteilhöhe. Gemieden werden die Flaps
+   (Heck 0,01–0,21 · Bug 0,715–0,845) und die Bullaugen (0,52–0,66).
+   `dir` = +1 leuchtet nach oben, −1 nach unten: Die obere Reihe wäscht den Rumpf
+   von oben herab, die untere von unten herauf – zusammen steht das ganze Schiff
+   im Licht, ohne dass eine Lampe der anderen in die Linse strahlt. */
+const SHIP_LAMPS = [
+  {u:0.70, a:4.712-0.62, dir:-1},   // oben backbord, leuchtet abwärts
+  {u:0.70, a:4.712+0.62, dir:-1},   // oben steuerbord
+  {u:0.30, a:4.712-0.62, dir:+1},   // unten backbord, leuchtet aufwärts
+  {u:0.30, a:4.712+0.62, dir:+1}    // unten steuerbord
+];
 /* ⚠️⚠️ STARSHIP AUF SUPERHEAVY BRAUCHT KEINEN STUFENTRENNER.
    Die beiden sind füreinander gebaut: Der Trennmechanismus sitzt im
    Interstage-Gitterring oben am Booster (den `buildPartMesh` dort auch malt),
@@ -1481,7 +1504,7 @@ function stackYBot(stack){
   let yy = 0;
   for(let i=stack.length-1;i>=0;i--){
     yBot[i] = yy;
-    if(!isRadial(stack[i]) && !cargoInStarship(stack, stack[i])) yy += PARTS[stack[i]].h;
+    if(!isRadial(stack[i]) && !cargoInStarship(stack, stack[i], i)) yy += PARTS[stack[i]].h;
   }
   return yBot;
 }
@@ -1524,7 +1547,7 @@ function starshipNoseFree(stack){
     const p = PARTS[stack[i]];
     if(!p) continue;
     if(p.dockPort) return true;               // nichts Stapelndes darüber gefunden
-    if(!isRadial(stack[i]) && !cargoInStarship(stack, stack[i])) return false;
+    if(!isRadial(stack[i]) && !cargoInStarship(stack, stack[i], i)) return false;
   }
   return false;
 }
@@ -1532,12 +1555,45 @@ function hasDockPort(stack){
   if((stack||[]).some(id=>PARTS[id] && PARTS[id].type==="dock")) return true;
   return starshipNoseFree(stack||[]);
 }
-function cargoInStarship(stack, id){
-  return (CARGO_TYPES.includes(PARTS[id].type) || BAY_FITS.has(PARTS[id].type)) &&
-         stack.some(x=>PARTS[x].type==="starship" && PARTS[x].bay > 0);
+/* Liegen zwei Stack-Teile in DERSELBEN Stufe? (keine Stufengrenze dazwischen) */
+function sameStage(stack, i, j, sep){
+  const lo = Math.min(i,j), hi = Math.max(i,j);
+  for(let k=lo; k<hi; k++) if(isStageBreak(stack, k, sep)) return false;
+  return true;
+}
+/* ⚠️⚠️ POSITIONSABHÄNGIG – ein Teil reist nur dann im Frachtraum, wenn das
+   Starship in DERSELBEN STUFE steht (August 2026, Bug-Report Simon:
+   »hatte 2 Solarpanele im Starship dabei, aber [I] hat sie nicht genommen«).
+   Vorher genügte, dass IRGENDWO im Stapel ein Starship mit Frachtraum steckt –
+   die Stapelposition war völlig egal. Genau das ist ihm passiert: Die beiden
+   Panele lagen am unteren Ende der Stückliste, also UNTER dem Superheavy und
+   damit in Stufe 1. Die Halle meldete trotzdem brav »📦 Im Rumpf: Solarpanele,
+   Solarpanele«, und bei der Stufentrennung flogen sie mit dem Booster davon.
+   Nachgerechnet an genau seiner Rakete (Screenshot): Gesamtmasse 44,57 t und
+   Leergewicht 9,07 t stimmen aufs Kilo, Stufe 1 wog 29,87 t = Superheavy
+   29,60 + Gitterflossen 0,15 + **2 × Solarpanel 0,06** – die Panele waren
+   nachweislich in der ABGEWORFENEN Stufe, Stufe 2 wog exakt 14,70 t = das
+   Starship allein.
+   Ein Frachtraum trägt nur, was auch wirklich in dem Schiff steckt. Wo die
+   Teile stattdessen hingehören, sagt jetzt ein Warnkasten in der Halle
+   (s. VAB.renderInfo, »reist NICHT im Frachtraum«).
+   ⚠️ `idx` ist der Stapel-Index: Bei zwei gleichen Teilen (»solar«, »solar«)
+   kann eines im Rumpf reisen und das andere nicht – ohne Index bekämen beide
+   dieselbe Antwort. Ohne `idx` gilt das erste Vorkommen. */
+function cargoInStarship(stack, id, idx){
+  const p = PARTS[id];
+  if(!p || !(CARGO_TYPES.includes(p.type) || BAY_FITS.has(p.type))) return false;
+  const i = (idx===undefined) ? stack.indexOf(id) : idx;
+  if(i < 0) return false;
+  const sep = autoSepIdx(stack);
+  for(let j=0;j<stack.length;j++){
+    const q = PARTS[stack[j]];
+    if(q && q.type==="starship" && q.bay > 0 && sameStage(stack, i, j, sep)) return true;
+  }
+  return false;
 }
 function stackHeight(stack){
-  return stack.reduce((a,id)=>a+(isRadial(id)||cargoInStarship(stack,id)?0:PARTS[id].h),0);
+  return stack.reduce((a,id,i)=>a+(isRadial(id)||cargoInStarship(stack,id,i)?0:PARTS[id].h),0);
 }
 /* Bemannt? Kapsel ODER (Nicht-Tanker-)Starship.
    Kapazität: Kapsel `crew` (Leibniz I = 1, Leibniz II = 3) + 1 mit Labor, Starship 6. */
@@ -1748,7 +1804,17 @@ function nextTankerName(){
 /* ⚠️ Der Dauerbonus (Börsengang, s. SIDE_JOBS) wird HIER aufgeschlagen – dann
    stimmen Missionskarte, Auszahlung und Flugbericht automatisch überein.
    `missionBonus` steht weiter unten; Funktionsdeklarationen werden gehoistet. */
-function missionCash(m){ return Math.round((300 + m.sci*20) * (1 + missionBonus())); }
+/* ⚠️ `m.cash` überschreibt die Formel: Die Tourismus-Missionen bringen bewusst
+   KEINE Wissenschaft (s. ROLES.tourist), und über `300 + 0·20` wären sie mit
+   300 🪙 lächerlich bezahlt. Ihr Wert steckt also direkt am Vertrag.
+   ⚠️ `crew` ist optional: Die Missionskarte in der Zentrale kennt die
+   Mannschaft noch nicht und zeigt den Grundpreis – die Auszahlung im Flug
+   rechnet mit den Gästen an Bord (s. touristBonus) und weist den Aufschlag im
+   Toast und im Flugbericht getrennt aus. */
+function missionCash(m, crew){
+  const base = (m.cash !== undefined) ? m.cash : (300 + m.sci*20);
+  return Math.round(base * (1 + missionBonus() + touristBonus(crew)));
+}
 
 /* ---------- Raumstation »Große Pause« (ISS – Internationale Schul-Station) ----------
    Fliegt "on rails" in einem exakten 100-km-Kreisorbit um Leibniz – in Karriere,
@@ -2018,11 +2084,26 @@ function stationHasMod(id){ return (Game.stationMods||[]).includes(id); }
 const ROLES = {
   pilot:{icon:"🧑‍✈️", name:"Pilot*in",           bonus:"+8 % Wendigkeit je Level"},
   ing:  {icon:"🔧",  name:"Ingenieur*in",       bonus:"−4 % Treibstoffverbrauch je Level"},
-  sci:  {icon:"🥼",  name:"Wissenschaftler*in", bonus:"+10 % Experiment-Wissenschaft je Level"}
+  sci:  {icon:"🥼",  name:"Wissenschaftler*in", bonus:"+10 % Experiment-Wissenschaft je Level"},
+  /* 🧳 WELTRAUMTOURISMUS – die vierte Rolle (August 2026, Wunsch Simon).
+     Ein Gast ist KEIN Besatzungsmitglied: Er arbeitet nicht, er ZAHLT. Deshalb
+     bringt er Geld statt Wissenschaft, und deshalb füllt ihn die Rollen-
+     Rotation nie automatisch auf einen freien Platz (s. pickCrewFor) – wer ihn
+     mitnimmt, gibt dafür bewusst einen Arbeitsplatz her.
+     ⚠️ Die Kapazität der Fahrzeuge bleibt unangetastet (`crewCapacity`): Ein
+     Tourist an Bord heißt eine Fachkraft weniger. Genau das ist die
+     Entscheidung, um die es geht. */
+  tourist:{icon:"🧳", name:"Weltraumtourist*in", bonus:"+15 % Missionsprämie je Level (zahlender Gast)"}
 };
 const XP_LEVELS = [0, 3, 8, 15, 25, 40];
 const LEVEL_NAMES = ["Rekrut*in","Kadett*in","Crew","Profi","Veteran*in","LEGENDE"];
+/* ⚠️ Gäste haben eigene Stufennamen – »Rekrutin« passt nicht zu jemandem, der
+   für den Flug bezahlt. Die Staffel erzählt zugleich, WARUM ein erfahrener
+   Gast mehr einbringt: Wer schon oben war, ist bekannt, bringt Sponsoren und
+   Publikum mit. */
+const TOURIST_LEVELS = ["Neukund*in","Wiederholungsgast","Stammgast","Vielflieger*in","Prominenz","IKONE"];
 function crewLevel(a){ let l=0; for(let i=0;i<XP_LEVELS.length;i++) if(a.xp>=XP_LEVELS[i]) l=i; return l; }
+function levelName(a){ return (a.role==="tourist"?TOURIST_LEVELS:LEVEL_NAMES)[crewLevel(a)]; }
 /* ---------- 🎓 Ausbildung: Wissenschaft in Erfahrung tauschen ----------
    ⚠️ Gemessen gibt es im Spiel mehr Wissenschaft, als der Forschungsbaum
    verlangt: 3269 🧪 aus den 58 Missionen gegen 1485 🧪 für ALLE 24 Knoten –
@@ -2059,8 +2140,101 @@ function newRoster(){
     {name:"Fynn",  role:"ing",   xp:0, flights:0, status:"bereit"},
     {name:"Nova",  role:"pilot", xp:0, flights:0, status:"bereit"},
     {name:"Ilias", role:"sci",   xp:0, flights:0, status:"bereit"},
-    {name:"Pia",   role:"ing",   xp:0, flights:0, status:"bereit"}
+    {name:"Pia",   role:"ing",   xp:0, flights:0, status:"bereit"},
+    /* 🧳 Die beiden zahlenden Gäste. Die Namen sind eine Verbeugung vor den
+       ECHTEN ersten Weltraumtouristen – Dennis Tito flog 2001 als erster
+       Privatmann zur ISS, Anousheh Ansari 2006 als erste Frau. Beide haben
+       dafür monatelang im Sternenstädtchen trainiert; genau deshalb dürfen
+       auch hier Gäste in die 🎓 Ausbildung (s. trainCrew). */
+    {name:"Dennis",   role:"tourist", xp:0, flights:0, status:"bereit"},
+    {name:"Anousheh", role:"tourist", xp:0, flights:0, status:"bereit"}
   ];
+}
+/* ---------- 🧳 Was ein Gast an Bord einbringt (EINE Quelle) ----------
+   Aufschlag auf die Missionsprämie, ADDITIV je Gast: Zwei Passagiere zahlen
+   zwei Fahrpreise – anders als bei pilot/ing/sci, wo nur das BESTE Level zählt
+   (dort arbeitet ja auch nur eine Person an derselben Aufgabe).
+   Der Sockel `1+lvl` sorgt dafür, dass sich auch ein brandneuer Gast lohnt –
+   sonst wäre der erste Tourismusflug ein reines Verlustgeschäft, und genau der
+   soll ja Lust auf mehr machen.
+   ⚠️ Wissenschaft gibt es dafür bewusst KEINE (Wunsch Simon): Ein Gast schaut
+   aus dem Fenster, er forscht nicht. Dieselbe Überlegung wie bei den
+   Rettungen der Verschollenen (s. LOST_CREW). */
+const TOURIST_FEE = 0.15;
+function touristBonus(crew){
+  let f = 0;
+  for(const a of (crew||[])) if(a.role==="tourist") f += TOURIST_FEE*(1 + crewLevel(a));
+  return f;
+}
+function touristsAboard(crew){ return (crew||[]).filter(a=>a.role==="tourist").length; }
+/* ---------- Wer fliegt eigentlich mit? (EINE Quelle) ----------
+   ⚠️⚠️ Diese Auswahl trifft `Flight.start` – und seit August 2026 muss auch die
+   HALLE sie kennen: Dort steht jetzt der Δv-Zugewinn der Ingenieur*innen an der
+   Stufe (Wunsch Simon), und der hängt daran, WER an Bord ist. Eine zweite,
+   nachgebaute Auswahl im VAB würde früher oder später von dieser abweichen und
+   eine Zahl versprechen, die der Flug nicht hält.
+   Reihenfolge: erst die im VAB handverlesenen Namen, dann Restplätze über die
+   Rollen-Rotation (der mit den wenigsten Flügen zuerst).
+   ⚠️ `Game.roster` wird NICHT verändert – `free` ist eine Kopie. */
+function pickCrewFor(stack){
+  const cap = crewCapacity(stack);
+  if(cap <= 0 || Game.sandbox || !Game.roster) return [];
+  const out = [], free = Game.roster.filter(a=>a.status==="bereit");
+  for(const n of (Game.crewPick||[])){
+    if(out.length >= cap) break;
+    const a = free.find(x=>x.name===n);
+    if(a){ out.push(a); free.splice(free.indexOf(a),1); }
+  }
+  /* ⚠️ Die Rotation füllt bewusst NUR mit pilot/sci/ing auf. Ein 🧳 Tourist ist
+     ein zahlender Gast, kein Besatzungsmitglied – wer ihn mitnimmt, entscheidet
+     sich in der Halle bewusst dafür und gibt dafür einen Arbeitsplatz her
+     (s. ROLES.tourist). Automatisch mitgeschickt würde er sonst jeden Flug
+     verteuern und der Crew die Plätze wegnehmen. */
+  const pickRole = role=>{
+    const c = [...free].filter(x=>x.role!=="tourist")
+      .sort((a,b)=>(a.role===role?-1:1)-(b.role===role?-1:1) || a.flights-b.flights)[0];
+    if(c) free.splice(free.indexOf(c),1);
+    return c;
+  };
+  const order = ["pilot","sci","ing"];
+  for(let k=out.length; k<cap && free.length; k++){
+    const a = pickRole(order[k%3]);
+    if(!a) break;
+    out.push(a);
+  }
+  return out;
+}
+/* höchstes Level einer Rolle in einer Mannschaft (Kader-Bonus) */
+function crewRoleLvl(crew, role){
+  let l = 0;
+  for(const a of (crew||[])) if(a.role===role) l = Math.max(l, crewLevel(a));
+  return l;
+}
+/* ---------- 🔧 Spritbonus der Ingenieur*innen (EINE Quelle) ----------
+   Der Regler ist der VERBRAUCH (s. step(): der Massenstrom wird durch diesen
+   Faktor geteilt) – und ein um `eff` kleinerer Massenstrom bei gleichem Schub
+   IST ein um `eff` größerer spezifischer Impuls. Ziolkowski skaliert damit
+   EXAKT linear mit: dasselbe Massenverhältnis, nur mit `isp·eff`. Genau
+   deshalb lässt sich der Bonus überhaupt als »+X m/s« ausweisen. */
+function crewFuelEff(crew){ return 1 + 0.04*crewRoleLvl(crew, "ing"); }
+/* Der Bonus wirkt NUR auf den FLÜSSIG-Anteil einer Stufe: Feststoff (»Böller«,
+   »Donner«, Seitenbooster) brennt mit fest verdrahteten 220 s ab (s. step()) –
+   den kann niemand sparsamer fahren. `stageDeltaV` fasst Flüssig und Feststoff
+   aber zu EINEM Kern mit gemitteltem Isp zusammen; der Faktor muss dort also
+   anteilig verwässert werden.
+   ⚠️⚠️ Gewichtet wird nach dem IMPULS-Anteil (Treibstoffmasse × Isp), NICHT
+   nach dem Schubanteil. Der erste Wurf nahm den Schub – und lag damit grob
+   daneben, weil ein Feststoffbooster seinen Schub in kurzer Zeit abfeuert,
+   während das Flüssigtriebwerk noch minutenlang weiterbrennt: Gemessen an
+   Kapsel + Tank M + »Böller« + Vakuumtriebwerk mit einer LEGENDE an Bord
+   brachte der echte Brand **451,6 m/s**, die Schub-Gewichtung sagte 127,7,
+   die Impuls-Gewichtung **445,0**. (Der Rest ist die Ungenauigkeit des
+   Ein-Kern-Modells selbst – es meldet für diese Mischstufe ohnehin 3086
+   statt gemessener 2901 m/s, und zwar seit jeher.)
+   Ohne Feststoff kommt exakt `eff` heraus. */
+function coreFuelEff(eff, liqFuel, liqIsp, srbFuel){
+  const impL = liqFuel*(liqIsp||0), impS = srbFuel*220;
+  return (impL+impS) > 0 ? 1 + (eff-1)*impL/(impL+impS) : eff;
 }
 
 /* ================================================================
@@ -2599,6 +2773,23 @@ const MISSIONS = [
    req:["land"], check:s=>s.anomalies>=1},
   {id:"rescue1", name:"Rettungsmission!", desc:"Hole gestrandete Crew aus dem Orbit zurück: Wähle das Wrack im Flug mit <b>[Z]</b> als Ziel (dann führt dich das rosa ✛ hin), flieg mit einem BEMANNTEN Schiff auf unter 40 m und 4 m/s heran – die Crew steigt selbst um – und lande sicher auf Leibniz. Danach gehen die 🆘 <b>Rettungsmissionen</b> auf: fünf Verschollene aus früheren Programmen, die noch da oben treiben.", sci:80,
    req:["dock1"], check:s=>s.rescueLanded},
+  /* ---------- 🧳 Weltraumtourismus (kein 🧪, dafür Geld) ----------
+     ⚠️ Freigeschaltet erst nach »Sichere Rückkehr«: Wer Gäste mitnimmt, muss
+     vorher bewiesen haben, dass er Menschen auch wieder herunterbringt. Das ist
+     dieselbe Reihenfolge, in der die echte Raumfahrt Touristen zugelassen hat –
+     und es verhindert, dass die AG ihren ersten bemannten Flug ausgerechnet mit
+     einem zahlenden Gast unternimmt.
+     ⚠️ Geprüft wird »Gast an Bord UND Orbit erreicht« – die Rückkehr steht im
+     Text, ist aber wie bei `orbit` und `montiOrb` nicht Teil der Bedingung.
+     Der Gast wird bei einem im All beendeten Flug ohnehin »gestrandet«
+     (settleCrewAndAssets), das ist Strafe genug. */
+  {id:"tourist1",name:"Weltraumtourismus: der erste Gast", cash:900, sci:0,
+   desc:"Die Raumfahrt-AG braucht Geld – also verkaufen wir einen Sitzplatz! Nimm in der Montagehalle unter »Crew-Auswahl« einen 🧳 <b>Gast</b> mit (Dennis oder Anousheh) und bring ihn in einen stabilen Orbit um Leibniz. Er belegt einen echten Platz an Bord: eine Fachkraft muss zu Hause bleiben. Wissenschaft bringt der Flug keine – dafür zahlt die Agentur, und je bekannter der Gast, desto mehr.",
+   req:["land"], check:s=>s.tourists>=1 && s.body===LEIBNIZ && s.pe>LEIBNIZ.atmoH && s.ap>0,
+   orbitGoal:{body:"LEIBNIZ", alt:120000, label:"Touristen-Orbit"}},
+  {id:"tourist2",name:"Mondreise für Zahlende", cash:2600, sci:0,
+   desc:"Der Orbit war ausverkauft – jetzt will die Kundschaft den MOND sehen. Bring einen 🧳 Gast in einen Orbit um Monti (Ap innerhalb seiner Einflusssphäre). Der Flug ist derselbe wie bei »Monti-Orbit«, nur sitzt diesmal jemand daneben, der dafür bezahlt hat und heil zurückwill.",
+   req:["tourist1","montiOrb"], check:s=>s.tourists>=1 && s.body===MONTI && s.pe>0 && s.ap>0 && s.ap<MONTI.soi},
   {id:"montiSoi",name:"Hallo Monti!",        desc:"Erreiche die Gravitationssphäre des Mondes Monti. Tipp: Manöverknoten [K]!", sci:35,
    req:["orbit"], check:s=>s.body===MONTI},
   {id:"montiOrb",name:"Monti-Orbit",         desc:"Erreiche einen Orbit um Monti.", sci:40,
@@ -2726,6 +2917,14 @@ function migrateGame(){
     if(!Array.isArray(a.fuel))
       a.fuel = VAB.vesselFrom(a.stack||[]).segs.map(s=>s.fuel);
   }
+  /* 🧳 Bestands-Saves bekommen die beiden zahlenden Gäste nachgereicht – sonst
+     lassen sich die Tourismus-Missionen in einer laufenden Karriere überhaupt
+     nicht erfüllen (die Bedingung verlangt einen Gast an Bord, und im Kader
+     wäre keiner). Nachgezogen wird über den NAMEN, nicht über die Länge des
+     Kaders: Der wächst auch durch gerettete Verschollene (s. LOST_CREW). */
+  if(Array.isArray(Game.roster))
+    for(const t of newRoster().filter(a=>a.role==="tourist"))
+      if(!Game.roster.some(a=>a.name===t.name)) Game.roster.push({...t});
   if(!Game.boosterSite) Game.boosterSite = "rtls";   // RTLS/Droneship-Wahl im VAB
   if(!Game.flags) Game.flags = [];                   // aufgestellte LMG-Flaggen
   // Bestands-Saves: Wer schon an der Station gedockt hat, startete de facto vom
@@ -3409,7 +3608,8 @@ function renderMissions(){
       const reqNames = m.req.map(id=>MISSIONS.find(x=>x.id===id).name).join(", ");
       div.innerHTML = `<span class="check">${done?"✅":active?"🎯":locked?"🔒":"⬜"}</span>
         <div><h3>${m.name}</h3><p>${locked ? "Vorher erledigen: "+reqNames : m.desc}</p></div>
-        <span class="sci">🧪 ${m.sci}<br>🪙 ${missionCash(m)}</span>`;
+        <span class="sci">${m.sci ? "🧪 "+m.sci+"<br>" : ""}🪙 ${missionCash(m)}${
+          m.sci ? "" : '<br><small style="color:var(--muted)">+ 🧳 Gast</small>'}</span>`;
       if(!done && !locked){
         const btn = document.createElement("button");
         btn.className = "btn"+(active?"":" orange");
@@ -3517,7 +3717,7 @@ function renderMissionControl(list){
     row.style.cssText = "display:flex;gap:10px;align-items:baseline;margin:3px 0;";
     row.innerHTML = `
       <b style="min-width:120px;${stranded||gone?"color:var(--red)":""}">${ROLES[a.role].icon} ${a.name}</b>
-      <span style="min-width:120px;">${"⭐".repeat(lvl)||"–"} ${LEVEL_NAMES[lvl]}</span>
+      <span style="min-width:120px;">${"⭐".repeat(lvl)||"–"} ${levelName(a)}</span>
       <small style="flex:1;color:var(--muted)">${a.xp} XP${next!==undefined?" (Level-Up bei "+next+")":""} ·
         ${a.flights||0} Flüge · ${ROLES[a.role].bonus}</small>
       ${stranded?'<b style="color:var(--red)">🆘 GESTRANDET – Rettungsmission!</b>':""}
@@ -5425,6 +5625,32 @@ function buildPartMesh(id, attach){   // attach = {r,h} des Wirtsteils bei Radia
       const tiles = new THREE.Mesh(new THREE.CylinderGeometry(r*1.01, r*1.01, h*0.68, 20, 1, true, -Math.PI*0.42, Math.PI*0.84),
         new THREE.MeshStandardMaterial({color:0x23272f, roughness:.75, side:THREE.DoubleSide}));
       tiles.position.y = h*0.35; g.add(tiles);
+      /* 💡 Bordscheinwerfer (nur `lamps:true`) – bündig eingelassen, damit sie
+         nicht als Anbauteil in der Silhouette stehen: eine flache dunkle
+         Blende in der Hülle, darin die Linse. Sie ragt nur 0,12 Einheiten
+         heraus (rund 4 cm im Maßstab), stört also weder Anströmung noch
+         Umriss – genau die »unauffällige« Bauweise, um die es hier geht.
+         Positionen: SHIP_LAMPS (dieselbe Liste benutzt setLamps fürs Licht).
+         ⚠️ Das Linsen-Material wird PRO SCHIFF erzeugt, nicht als Singleton –
+         sonst leuchten alle Starships in der Szene mit, sobald eines seine
+         Lampen anschaltet (dieselbe Falle wie bei der Stirnlampe der
+         Astronaut*innen und bei MAT.*). */
+      if(p.lamps){
+        const shipLens = new THREE.MeshBasicMaterial({color:0x5a6274});
+        for(const L of SHIP_LAMPS){
+          const c = Math.cos(L.a), s2 = Math.sin(L.a);
+          const arm = new THREE.Group();
+          arm.position.set(c*r*0.99, h*L.u, s2*r*0.99);
+          // Blickrichtung: schräg am Rumpf entlang nach oben bzw. unten
+          arm.lookAt(arm.position.clone().add(V3(c*0.42, L.dir*0.91, s2*0.42)));
+          const rim = new THREE.Mesh(new THREE.CylinderGeometry(r*0.075, r*0.075, 0.35, 10), MAT.dark);
+          rim.geometry.rotateX(Math.PI/2); rim.position.z = 0.05; arm.add(rim);
+          const lens = new THREE.Mesh(new THREE.CylinderGeometry(r*0.05, r*0.05, 0.14, 12), shipLens);
+          lens.geometry.rotateX(Math.PI/2); lens.position.z = 0.24;
+          lens.name = "lampLens"; arm.add(lens);
+          g.add(arm);
+        }
+      }
       if(p.flaps){
         // 2 Heck- und 2 Bug-Flaps – auf PIVOTS an der Rumpfkante (Scharnier!),
         // damit sie im Flug animiert "wedeln" können wie beim echten Starship.
@@ -5889,7 +6115,7 @@ function buildRocketGroup(stack, fairingIntact, splitFairing){
       addP(mesh);
       continue;
     }
-    if(cargoInStarship(stack, id)) continue;   // reist unsichtbar im Starship-Frachtraum
+    if(cargoInStarship(stack, id, i)) continue;   // reist unsichtbar im Starship-Frachtraum
     const mesh = buildPartMesh(id);
     mesh.position.y = y;
     // Triebwerke in Oberstufen (Stufentrenner darunter) zünden noch nicht –
@@ -9731,7 +9957,7 @@ const CFD = {
     const vis = [];
     for(let i=0;i<stack.length;i++){
       const id = stack[i], p = PARTS[id];
-      if(isRadial(id) || cargoInStarship(stack, id)) continue;
+      if(isRadial(id) || cargoInStarship(stack, id, i)) continue;
       vis.push({id, type:p.type, r:p.w/2, h:p.h, idx:i});
     }
     // Stufenadapter: die Röhre ragt (shroudH − eigene Höhe) nach OBEN. Alles,
@@ -11534,7 +11760,7 @@ const VAB = {
     if(rover){
       if(!cap) return "Das "+PARTS[ship].name+" hat KEINEN Frachtraum – wo bei anderen die "+
         "Nutzlast sitzt, sind bei ihm die Tanks. 🛢️\n\nFür den Rover das normale Starship nehmen.";
-      if(stack.some(id=>id!=="rover" && cargoInStarship(stack, id)))
+      if(stack.some((id,i)=>id!=="rover" && cargoInStarship(stack, id, i)))
         return "Der Rover »Krabbe« füllt den Frachtraum vom "+PARTS[ship].name+" KOMPLETT aus. 🛻\n\n"+
           "Er braucht die Rampe und Platz zum Ausklappen – daneben passt nichts mehr "+
           "durch die Luke.\n\nEntweder Rover ODER andere Nutzlast mitnehmen.";
@@ -11543,7 +11769,7 @@ const VAB = {
     // ⚠️ Gewogen wird ALLES, was im Frachtraum reist – Satelliten wie
     // Stationsbauteile (s. cargoInStarship). Sonst wäre die Bucht-Regel ein
     // Schlupfloch: Teile ohne Höhe UND ohne Massengrenze.
-    const load = stack.filter(id=>cargoInStarship(stack, id))
+    const load = stack.filter((id,i)=>cargoInStarship(stack, id, i))
                       .reduce((a,id)=>a+PARTS[id].mass, 0);
     if(load <= cap) return null;
     return cap
@@ -11786,16 +12012,21 @@ const VAB = {
   },
   segStats(seg){
     let dry=0, fuel=0, srbFuel=0, thrust=0, srbThrust=0, ispSum=0, n=0;
+    // ⚠️ `ispLiq` ist der Isp NUR der Flüssigtriebwerke – `isp` mittelt seit jeher
+    // über Flüssig UND Feststoff. Gebraucht wird der reine Wert für den Spritbonus
+    // der Ingenieur*innen: der geht nur auf den Flüssigtank (s. coreFuelEff).
+    let liqIspSum=0, nLiq=0;
     for(const id of seg){
       const p=PARTS[id];
       if(p.type==="sideboost") continue;   // eigener Pool (parallel staging)
       dry+=p.mass;
       // Superheavy & Starship = Tank UND Triebwerk in einem Teil
       if(p.type==="tank"||p.type==="superheavy"||p.type==="starship") fuel+=p.fuel;
-      if(p.type==="engine"||p.type==="superheavy"||p.type==="starship"){ thrust+=p.thrust; ispSum+=p.isp; n++; }
+      if(p.type==="engine"||p.type==="superheavy"||p.type==="starship"){
+        thrust+=p.thrust; ispSum+=p.isp; n++; liqIspSum+=p.isp; nLiq++; }
       if(p.type==="srb"){ srbFuel+=p.fuel; srbThrust+=p.thrust; ispSum+=p.isp; n++; }
     }
-    return {dry,fuel,srbFuel,thrust,srbThrust,isp:n?ispSum/n:0,
+    return {dry,fuel,srbFuel,thrust,srbThrust,isp:n?ispSum/n:0, ispLiq:nLiq?liqIspSum/nLiq:0,
       hasChute:seg.some(id=>PARTS[id].type==="chute"),
       hasLegs:seg.some(id=>PARTS[id].type==="legs"),
       hasFins:seg.some(id=>PARTS[id].type==="fin")};
@@ -11997,7 +12228,7 @@ const VAB = {
     const shipId = this.stack.find(id=>PARTS[id].type==="starship");
     if(shipId){
       const cap = PARTS[shipId].bay || 0;
-      const inBay = this.stack.filter(id=>cargoInStarship(this.stack, id));
+      const inBay = this.stack.filter((id,i)=>cargoInStarship(this.stack, id, i));
       const load = inBay.reduce((a,id)=>a+PARTS[id].mass, 0);
       padHtml += `<h3>Frachtraum</h3>
         <div class="stat"><span>📦 Nutzlast</span><span style="${load>cap?"color:var(--red);font-weight:700":""}">${
@@ -12007,6 +12238,32 @@ const VAB = {
         <small style="color:var(--muted)">${cap
           ? "Satelliten, Rover und alles, was auch in eine Servicebucht passt (Batterie, Solar, Antenne, Labor …), reisen IM Rumpf und belegen keine Stapelhöhe – dafür ist die Nutzlast begrenzt. Satelliten wirft [N] im Orbit seitlich aus; Stationsbauteile baut [I] angedockt ein."
           : "Der Tanker hat keinen Frachtraum: Nutzlast müsste oben aufgestapelt werden."}</small>`;
+      /* ⚠️⚠️ …und der wichtigste Fall: Nutzlast, die IN EINER ANDEREN STUFE
+         liegt. Sie passt zwar in den Frachtraum, sitzt aber unter (oder über)
+         einer Stufengrenze und fliegt bei der Trennung mit weg. Genau so sind
+         Simon zwei Solarpanele verloren gegangen, mit denen er die Solarfarm
+         bauen wollte (s. cargoInStarship): Sie standen ganz unten in der
+         Stückliste, also unter dem Superheavy. Ohne diesen Kasten sieht man
+         nur, dass der Frachtraum leer ist – aber nicht, warum. */
+      if(cap){
+        const sep = autoSepIdx(this.stack);
+        const shipIdx = this.stack.indexOf(shipId);
+        const lost = this.stack.filter((id,i)=>{
+          const p = PARTS[id];
+          return p && (CARGO_TYPES.includes(p.type) || BAY_FITS.has(p.type)) &&
+                 !sameStage(this.stack, i, shipIdx, sep);
+        });
+        if(lost.length)
+          padHtml += `<div class="stage-box" style="border-color:var(--red)">
+            ⚠️ <b>${lost.map(id=>PARTS[id].name).join(", ")}</b> ${lost.length>1?"reisen":"reist"}
+            NICHT im Frachtraum!
+            <small style="color:var(--muted)">${lost.length>1?"Diese Teile stehen":"Dieses Teil steht"}
+            in einer anderen Stufe als das ${PARTS[shipId].name} – bei der Stufentrennung
+            ${lost.length>1?"fliegen sie":"fliegt es"} mit dem Booster davon, und im Orbit
+            ${lost.length>1?"sind sie":"ist es"} weg. In der Stückliste unten direkt ÜBER
+            das ${PARTS[shipId].name} ziehen, dann ${lost.length>1?"reisen sie":"reist es"}
+            wirklich im Rumpf mit.</small></div>`;
+      }
     }
     // Crew-Auswahl (Karriere, bemannte Rakete): Kader-Mitglieder anklicken
     if(!Game.sandbox && isCrewedStack(this.stack) && (Game.roster||[]).length){
@@ -12022,7 +12279,9 @@ const VAB = {
           <span>${sel?"▶ ":""}${ROLES[a.role].icon} ${a.name}${lvl?" "+"⭐".repeat(lvl):""}</span>
           <span>${ok ? (a.flights||0)+" Flüge" : "🚫 "+a.status}</span></div>`;
       }
-      padHtml += `<small style="color:var(--muted)">Klick = auswählen/abwählen. Freie Plätze besetzt das Bodenteam automatisch (Boni: ${ROLES.pilot.icon} Agilität · ${ROLES.ing.icon} Sprit · ${ROLES.sci.icon} Forschung).</small>`;
+      padHtml += `<small style="color:var(--muted)">Klick = auswählen/abwählen. Freie Plätze besetzt das Bodenteam automatisch (Boni: ${ROLES.pilot.icon} Agilität · ${ROLES.ing.icon} Sprit · ${ROLES.sci.icon} Forschung).
+        ${ROLES.tourist.icon} <b>Gäste</b> muss man selbst anklicken – sie arbeiten nicht, sie zahlen: ${
+        Math.round(TOURIST_FEE*100)} % Aufschlag auf jede Missionsprämie je Level, dafür keine Wissenschaft. Ein Gast belegt einen echten Sitzplatz.</small>`;
     }
     const dryTotal = statsArr.reduce((a,st)=>a+st.dry,0) +
       this.stack.filter(id=>PARTS[id].type==="sideboost").reduce((a,id)=>a+PARTS[id].mass,0);
@@ -12052,6 +12311,15 @@ const VAB = {
         <small style="color:var(--muted)">Der Trennmechanismus sitzt im Interstage-Ring oben am Booster –
         ein <b>Stufentrenner ist hier nicht nötig</b>. [Leertaste] zündet zuerst den Superheavy, beim
         zweiten Druck trennt er sich und das Starship zündet.</small></div>`;
+    /* 🔧 Wer fliegt mit – und was bringt das an Δv? (s. crewFuelEff / pickCrewFor)
+       Einmal vor der Schleife: die Auswahl ist für alle Stufen dieselbe. */
+    const flyCrew = pickCrewFor(this.stack);
+    const eff = crewFuelEff(flyCrew);
+    /* ⚠️ Genannt wird NUR die beste Ingenieurin bzw. der beste Ingenieur – der
+       Bonus ist das MAXIMUM der Level, kein Summe (s. crewRoleLvl). Beide Namen
+       zu nennen würde behaupten, die zweite Person trage auch etwas bei. */
+    const engBest = flyCrew.filter(a=>a.role==="ing")
+      .sort((a,b)=>crewLevel(b)-crewLevel(a))[0];
     html += `<h3>Stufen (von unten)</h3>`;
     for(let i=0;i<segs.length;i++){
       const st = statsArr[i], sb = segBoost[i];
@@ -12065,6 +12333,30 @@ const VAB = {
         coreFuel: st.fuel+st.srbFuel, coreThrust: st.thrust+st.srbThrust, coreIsp: st.isp,
         bDry: sb.dry, bFuel: sb.fuel, bThrust: sb.thrust, bIsp: sb.isp});
       const twr = totalThrust/((m0+sb.mass)*G0);
+      /* ---------- 🔧 Δv-Zugewinn durch die Ingenieur*innen an Bord ----------
+         Die Zahl darüber ist die Rakete PUR. Wer eine erfahrene Ingenieurin
+         mitnimmt, kommt mit demselben Tank weiter (−4 % Verbrauch je Level, s.
+         step()) – bislang stand das nur als Satz im Kader, nie als Meter pro
+         Sekunde (Wunsch Simon: »+X m/s dank Astronaut Y«). Erst als Zahl wird
+         daraus eine Entscheidung beim Bauen.
+         ⚠️ Gerechnet mit der Mannschaft, die WIRKLICH mitfliegt (`pickCrewFor`
+         – dieselbe Auswahl, die `Flight.start` trifft), nicht mit dem besten
+         Kopf des Kaders. Wer die Ingenieurin nicht anklickt, sieht die Zeile
+         auch nicht.
+         ⚠️ Seitenbooster sind Feststoff und bleiben außen vor – der Bonus geht
+         nur auf den Kern (s. coreFuelEff). */
+      let crewHtml = "";
+      if(eff > 1 && engBest && st.fuel > 0 && st.thrust > 0){
+        const dvE = this.stageDeltaV({mEnd: upper+st.dry,
+          coreFuel: st.fuel+st.srbFuel, coreThrust: st.thrust+st.srbThrust,
+          coreIsp: st.isp*coreFuelEff(eff, st.fuel, st.ispLiq, st.srbFuel),
+          bDry: sb.dry, bFuel: sb.fuel, bThrust: sb.thrust, bIsp: sb.isp});
+        const plus = dvE - dv;
+        if(plus >= 1) crewHtml = `<br><span style="color:var(--blue)">${ROLES.ing.icon} +${
+          plus.toFixed(0)} m/s dank ${engBest.name}</span>
+          <small style="color:var(--muted)">(${LEVEL_NAMES[crewLevel(engBest)]} · −${
+          Math.round((1-1/eff)*100)} % Verbrauch → Δv ≈ ${dvE.toFixed(0)} m/s)</small>`;
+      }
       /* ---------- ♻️ Δv, wenn die Stufe ZURÜCKKOMMEN soll ----------
          Die Zahl darüber ist der Wegwerf-Wert (expendable): sie verheizt den
          Tank bis auf den letzten Tropfen. Eine bergbare Erststufe darf das
@@ -12104,7 +12396,7 @@ const VAB = {
       html += `<div class="stage-box"><b>Stufe ${i+1}</b> – ${(massOf(st)/1000).toFixed(2)} t
         <small style="color:var(--muted)">(leer ${(st.dry/1000).toFixed(2)} t)</small><br>
         Δv ≈ ${dv.toFixed(0)} m/s · TWR ${twr.toFixed(2)}${sb.n?
-          ' <small style="color:var(--muted)">(beides inkl. Seitenbooster)</small>':""}${reuseHtml}
+          ' <small style="color:var(--muted)">(beides inkl. Seitenbooster)</small>':""}${crewHtml}${reuseHtml}
         ${Game.sandbox?"":`<br>💰 <b>🪙 ${segCost}</b> <small style="color:var(--muted)">(${
           partsCost?Math.round(segCost/partsCost*100):0} % der Rakete${
           segs[i].some(id=>PARTS[id].type==="gridfin")?" · mit Gitterflossen bergbar":""})</small>`}
@@ -14492,7 +14784,7 @@ const Flight = {
     this.noseAnim = 0;   // Starship-Nase startet geschlossen (s. NOSE_OPEN)
     this._escWarned = false; this.nodeBurned = 0; this.gLoad = 0;
     // Statistik für den Flugbericht
-    this.statMaxAlt = 0; this.statMaxSpeed = 0;
+    this.statMaxAlt = 0; this.statMaxSpeed = 0; this.statTourCash = 0;
     this.statSci = Game.science; this.statMissions = Game.done.length;
     // Crew: Kapsel = Pilot*in, Labor = zusätzlich Wissenschaftler*in.
     // Karriere: aus dem Astronaut*innen-Kader (mit XP & Rollen-Boni),
@@ -14501,24 +14793,11 @@ const Flight = {
     const crewCap = crewCapacity(vessel.stack);
     if(crewCap > 0){
       if(!Game.sandbox && Game.roster){
-        const free = Game.roster.filter(a=>a.status==="bereit");
-        // 1) Im VAB handverlesene Crew zuerst (Auswahl rechts im Info-Panel)
-        for(const n of (Game.crewPick||[])){
-          if(this.crewObjs.length >= crewCap) break;
-          const a = free.find(x=>x.name===n);
-          if(a){ this.crewObjs.push(a); free.splice(free.indexOf(a),1); }
-        }
-        const pickRole = role=>{
-          const c = [...free].sort((a,b)=>(a.role===role?-1:1)-(b.role===role?-1:1) || a.flights-b.flights)[0];
-          if(c) free.splice(free.indexOf(c),1);
-          return c;
-        };
-        // 2) Restplätze: Rollen im Wechsel, bis die Kapazität (Pod 1–2, Starship 6) voll ist
-        const order = ["pilot","sci","ing"];
-        for(let k=this.crewObjs.length; k<crewCap && free.length; k++){
-          const a = pickRole(order[k%3]);
-          if(a) this.crewObjs.push(a);
-        }
+        /* ⚠️ Die Auswahl (VAB-Handverlesene zuerst, dann Rollen-Rotation) steckt
+           in `pickCrewFor` – die HALLE braucht sie ebenfalls, um den Δv-Bonus
+           der Ingenieur*innen anzuzeigen. Zwei Kopien liefen zwangsläufig
+           auseinander, s. dort. */
+        this.crewObjs = pickCrewFor(vessel.stack);
         this.crew = this.crewObjs.map(a=>
           ROLES[a.role].icon+" "+a.name+(crewLevel(a)?" "+"⭐".repeat(crewLevel(a)):""));
         if(!this.crew.length) this.crew = ["🧑‍🚀 Gast (Kader erschöpft!)"];
@@ -14819,10 +15098,9 @@ const Flight = {
   },
   height(){ return stackHeight(this.v.stack); },
   /* höchstes Level einer Rolle in der aktuellen Crew (Kader-Bonus) */
-  crewLvl(role){
-    if(!this.crewObjs || !this.crewObjs.length) return 0;
-    return Math.max(0, ...this.crewObjs.filter(a=>a.role===role).map(crewLevel));
-  },
+  crewLvl(role){ return crewRoleLvl(this.crewObjs, role); },
+  /* 🔧 Spritbonus der Ingenieur*innen – dieselbe Quelle wie die Halle (s. crewFuelEff) */
+  fuelEff(){ return crewFuelEff(this.crewObjs); },
   mass(){
     let m=0;
     for(const s of this.v.segs){
@@ -14865,7 +15143,10 @@ const Flight = {
      ⚠️ Aufgebaut wird NUR, wenn wirklich ein Ring an Bord ist UND das Licht an
      ist: Jede Änderung der Lichterzahl kostet eine Shader-Neuübersetzung, und
      die soll ein Spielstand ohne Lampen nie bezahlen. */
-  hasLamps(){ return !!(this.v && this.v.stack.some(id=>PARTS[id] && PARTS[id].type==="lamp")); },
+  /* Licht an Bord? Der Ring »Nachtschicht« ODER ein Starship – dort sind die
+     Scheinwerfer fest eingebaut (`lamps:true`, wie navcomp/solar/raptor auch). */
+  hasLamps(){ return !!(this.v && this.v.stack.some(id=>PARTS[id] &&
+                       (PARTS[id].type==="lamp" || PARTS[id].lamps))); },
   setLamps(on){
     this.lampsOn = !!on && this.hasLamps();
     // alte Lichter immer abräumen – rebuildRocket() wirft die Gruppe ohnehin weg
@@ -14884,10 +15165,10 @@ const Flight = {
     if(!this.lampsOn) return;
     const H = this.height(), yBot = -H/2;
     // Höhe des OBERSTEN Lampenrings im Stack (Ursprung = Schiffsmitte)
-    const yb = stackYBot(this.v.stack);
-    let yRing = 0;
+    const ybR = stackYBot(this.v.stack);
+    let yRing = 0, hasRing = false;
     this.v.stack.forEach((id,i)=>{
-      if(PARTS[id] && PARTS[id].type==="lamp") yRing = yb[i] + PARTS[id].h/2 + yBot;
+      if(PARTS[id] && PARTS[id].type==="lamp"){ yRing = ybR[i] + PARTS[id].h/2 + yBot; hasRing = true; }
     });
     const reach = Math.max(40, H*0.9), R = this.lampRadius();
     /* ⚠️⚠️ Die Strahler stehen auf einem gedachten AUSLEGER (`LAMP_BOOM`) und
@@ -14902,18 +15183,45 @@ const Flight = {
        ⚠️ Intensität nicht über ~5 drehen: bei 5,5 waren es schon 0,33 %
        ausgebrannte Pixel, und ohne Tonemapping ist bei 255 Schluss. */
     const LAMP_BOOM = 2.0, LAMP_AIM = 0.2;
-    for(const dir of [1,-1]){
+    /* EINE Fabrik für beide Sorten: Position auf dem Ausleger, Blickpunkt nahe
+       der Achse – der Unterschied ist nur, WO der Ring sitzt und wie viele
+       Strahler es sind. */
+    const spot = (rad, y, a, dir, intens)=>{
+      const c = Math.cos(a), s = Math.sin(a);
+      const L = new THREE.SpotLight(0xfff1cf, intens, reach, 0.5, 0.8, 1);
+      L.position.set(c*rad*LAMP_BOOM, y, s*rad*LAMP_BOOM);
+      L.target.position.set(c*rad*LAMP_AIM, y + dir*reach*0.6, s*rad*LAMP_AIM);
+      this.rocketGroup.add(L); this.rocketGroup.add(L.target);
+      this._lampLights.push(L);
+    };
+    if(hasRing) for(const dir of [1,-1]){
       // Azimute exakt wie die Linsen im Mesh (s. case "lamp"): oben um 45° versetzt
-      for(let k=0;k<4;k++){
-        const a = k*Math.PI/2 + (dir>0 ? Math.PI/4 : 0);
-        const c = Math.cos(a), s = Math.sin(a);
-        const L = new THREE.SpotLight(0xfff1cf, 4.5, reach, 0.5, 0.8, 1);
-        L.position.set(c*R*LAMP_BOOM, yRing, s*R*LAMP_BOOM);
-        L.target.position.set(c*R*LAMP_AIM, yRing + dir*reach*0.6, s*R*LAMP_AIM);
-        this.rocketGroup.add(L); this.rocketGroup.add(L.target);
-        this._lampLights.push(L);
-      }
+      for(let k=0;k<4;k++) spot(R, yRing, k*Math.PI/2 + (dir>0 ? Math.PI/4 : 0), dir, 4.5);
     }
+    /* 💡 …und die fest eingebauten Scheinwerfer des Starships (`lamps:true`).
+       ⚠️⚠️ Die ZAHL der Lichter ist der einzige echte Kostenfaktor (three
+       übersetzt die Shader mit NUM_SPOT_LIGHTS, s. o.) – deshalb bewusst nur
+       VIER je Schiff statt der acht des Rings, und deshalb stehen sie in
+       derselben Liste, die `applyGraphics`/`rebuildRocket` ohnehin abräumt.
+       Positionen kommen aus SHIP_LAMPS, genau wie die Gehäuse im Mesh.
+       ⚠️⚠️ **Intensität 3,5 statt der 4,5 des Rings – das ist gemessen.** Der
+       Ring sitzt an vergleichsweise dunklen Bauteilen, der Starship-Rumpf ist
+       poliertes Blech und steht draußen ohnehin oft schon im Sonnenlicht.
+       Gemessen an der gerenderten Silhouette (Magenta-Maske, Mittelwert der
+       Rumpfpixel / Anteil reinweißer Pixel):
+       Rampe um Mitternacht 4,5 → Faktor 2,91 · 3,5 → 2,47 · 2,8 → 2,19 ·
+       2,2 → 1,94, dort brennt praktisch nichts aus (≤ 0,002 %).
+       Im Orbit dagegen (Rumpf schon bei Mittelwert 55,9 und 0,13 % weiß):
+       4,5 → **2,29 % ausgebrannt** · 3,5 → 1,62 % · 2,8 → 1,46 % · 2,2 → 1,27 %.
+       Die letzte Stufe von 3,5 auf 4,5 kauft also 0,44 Punkte Nachtwirkung für
+       0,67 Prozentpunkte weiße Pixel – ein schlechtes Geschäft. Ohne
+       Tonemapping ist bei 255 Schluss (s. die Deckel bei Flamme und Plasma). */
+    const yb = stackYBot(this.v.stack);
+    this.v.stack.forEach((id,i)=>{
+      const p = PARTS[id];
+      if(!p || !p.lamps) return;
+      for(const L of SHIP_LAMPS) spot(p.w/2, yb[i] + p.h*L.u + yBot, L.a, L.dir, 3.5);
+    });
   },
   /* Radius des Lampenrings – die Strahler sitzen außen am Rumpf, nicht auf der Achse */
   lampRadius(){
@@ -14927,7 +15235,8 @@ const Flight = {
     if(this.roverActive && this.rover){ this.toggleRoverLamps(); return; }
     if(!this.v || this.crashed || this.ended) return;
     if(!this.hasLamps()){
-      this.showMsg("Kein Scheinwerferring an Bord! 💡 (Bauteil »Nachtschicht«, Rubrik ⚡ Elektrik)",3);
+      this.showMsg("Kein Licht an Bord! 💡 (Bauteil »Nachtschicht«, Rubrik ⚡ Elektrik – "+
+        "im Starship sind Scheinwerfer schon eingebaut)",3);
       return;
     }
     if(!this.lampsOn && this.charge <= 0){
@@ -16793,7 +17102,7 @@ const Flight = {
     let yy = 0, top = stackHeight(this.v.stack);
     for(let i=this.v.stack.length-1; i>=0; i--){
       const id = this.v.stack[i];
-      const hp = (isRadial(id) || cargoInStarship(this.v.stack, id)) ? 0 : PARTS[id].h;
+      const hp = (isRadial(id) || cargoInStarship(this.v.stack, id, i)) ? 0 : PARTS[id].h;
       if(PARTS[id].type==="dock" ||
          (PARTS[id].dockPort && starshipNoseFree(this.v.stack))) top = yy + hp;
       yy += hp;
@@ -17417,9 +17726,39 @@ const Flight = {
     const mod = this.deliverableMod();
     if(!mod){
       const open = STATION_MODS.filter(m=>!stationHasMod(m.id));
-      this.showMsg(open.length
-        ? "Kein passendes Modul komplett an Bord. Nächster Ausbau: "+open[0].icon+" "+open[0].name+" ("+open[0].desc+")"
-        : "🏆 Die »Große Pause« ist KOMPLETT ausgebaut – Wahnsinn!", 5);
+      if(!open.length){
+        this.showMsg("🏆 Die »Große Pause« ist KOMPLETT ausgebaut – Wahnsinn!", 5); return;
+      }
+      /* ⚠️ Nicht stur `open[0]` nennen: Wer zwei Solarpanele für die Solarfarm
+         dabeihatte und nur eines übrig hat, las bisher »Nächster Ausbau:
+         Labormodul« – eine Antwort auf eine Frage, die er nicht gestellt hat
+         (Bug-Report Simon). Gesucht wird deshalb das Modul, dem am WENIGSTEN
+         fehlt, und gesagt wird, was genau fehlt. */
+      const missingFor = m=>{
+        const pool = [...this.v.stack], miss = [];
+        for(const pid of m.needs){
+          const i = pool.indexOf(pid);
+          if(i>=0) pool.splice(i,1); else miss.push(pid);
+        }
+        return miss;
+      };
+      /* ⚠️ Sortiert nach dem, was schon AN BORD ist (needs − miss), nicht nach
+         der Zahl der fehlenden Teile: Mit einem von zwei Solarpanelen fehlt der
+         Solarfarm genau ein Teil – dem Labormodul aber auch (es braucht ja nur
+         eines). Ohne diese Gewichtung gewönne wieder das erste Modul der Liste
+         und die Meldung ginge am Problem vorbei. */
+      const best = open.map(m=>({m, miss:missingFor(m)}))
+        .sort((a,b)=>(a.miss.length-a.m.needs.length) - (b.miss.length-b.m.needs.length)
+                     || a.miss.length-b.miss.length)[0];
+      const names = best.miss.map(pid=>PARTS[pid].name);
+      const cnt = {}; names.forEach(n=>cnt[n]=(cnt[n]||0)+1);
+      const fehlt = Object.keys(cnt).map(n=>(cnt[n]>1?cnt[n]+"× ":"")+n).join(" + ");
+      this.showMsg(best.miss.length < best.m.needs.length
+        ? "Fast! Für "+best.m.icon+" "+best.m.name+" fehlt noch: "+fehlt+
+          " – hast du es vielleicht in einer abgeworfenen Stufe gelassen? Nutzlast gehört "+
+          "in den Frachtraum bzw. direkt über das Schiff, das oben bleibt."
+        : "Kein Modul komplett an Bord. Nächster Ausbau: "+best.m.icon+" "+best.m.name+
+          " ("+best.m.desc+")", 8);
       return;
     }
     for(const pid of mod.needs) this.removePart(pid);
@@ -18538,7 +18877,7 @@ const Flight = {
       const id = st[i], p = PARTS[id];
       if(!p) continue;
       if(p.type === "rcs") out.push({y: yy + p.h/2 - H/2, r: p.w/2 + 0.4});
-      if(!isRadial(id) && !cargoInStarship(st, id)) yy += p.h;
+      if(!isRadial(id) && !cargoInStarship(st, id, i)) yy += p.h;
     }
     return out;
   },
@@ -19128,7 +19467,10 @@ const Flight = {
   warpToEvent(){
     if(this.crashed || this.ended || this.landed || this.eva || this.docked){
       this.showMsg("Der Zeitsprung geht nur im freien Flug!", 2); return; }
-    if(this.belly || this.autoDock || (this.booster && this.booster.state!=="landed")){
+    // ⚠️ Dieselbe Quelle wie der Warp-Deckel in `step()`: läuft der Booster-
+    // Autopilot noch? `!b.doneT`, nicht eine Liste von Zuständen (sonst sperrt
+    // ein längst gecatchter Superheavy den Zeitsprung für den Rest des Fluges).
+    if(this.belly || this.autoDock || (this.booster && !this.booster.doneT)){
       this.showMsg("Erst den Autopiloten beenden!", 2); return; }
     if(this.throttle > 0){ this.showMsg("Erst den Schub abstellen [X]!", 2); return; }
     /* 1) Wohin springen? Und wie viel Vorlauf bleibt davor stehen?
@@ -19543,8 +19885,9 @@ const Flight = {
                       !this.eva && !this.roverActive &&
                       !this.powerDead && !this.commDead && !this.landed;
     const m = this.mass(), s = this.activeSeg();
-    // Ingenieur*innen an Bord sparen Treibstoff
-    const fuelEff = 1 + 0.04*this.crewLvl("ing");
+    // Ingenieur*innen an Bord sparen Treibstoff (nur der FLÜSSIG-Tank – Feststoff
+    // brennt mit festen 220 s ab). EINE Quelle mit Halle und HUD: crewFuelEff.
+    const fuelEff = this.fuelEff();
     let thrust = 0;
     if(s && s.ignited && warp<=2 && !this.powerDead && !this.commDead){
       if(this.infinite){ s.fuelLeft=s.fuel; s.srbLeft=s.srbFuel; }
@@ -19606,9 +19949,17 @@ const Flight = {
       this.showMsg("⏩ Atmosphäre erreicht – Zeitraffer auf 50× begrenzt!",3);
     }
     this.updateTemps(dt);
-    // Während der Booster-Landung bleibt der Zeitraffer moderat (Autopilot-Sim)
-    if(this.booster && this.booster.state!=="landed" && this.booster.state!=="crashed" &&
-       WARPS[this.warpI] > 50){
+    /* Während der Booster-Landung bleibt der Zeitraffer moderat (Autopilot-Sim).
+       ⚠️⚠️ »Noch unterwegs« heißt `!b.doneT` – NICHT eine Liste von Zuständen.
+       Hier stand `state!=="landed" && state!=="crashed"`, und damit fehlte
+       ausgerechnet **`caught`**: Nach einem geglückten Mechazilla-Fang blieb der
+       Deckel für den Rest des Fluges stehen, im Orbit ging nur noch 50× und im
+       Bild stand endlos »Booster-Landung läuft« (Bug-Report Simon). `doneT`
+       setzen ALLE drei Ausgänge (landed, caught, crashed) und sonst nichts – es
+       ist damit die einzige Quelle, die beim Erweitern nicht wieder vergessen
+       werden kann. Ein Booster, der sein Ziel aufgegeben hat (`missed`), fliegt
+       weiter und bremst den Warp weiterhin – er landet ja noch irgendwo. */
+    if(this.booster && !this.booster.doneT && WARPS[this.warpI] > 50){
       this.warpI = WARPS.indexOf(50);
       this.showMsg("⏩ Booster-Landung läuft – Zeitraffer auf 50× begrenzt!",3);
     }
@@ -20057,6 +20408,8 @@ const Flight = {
       flags:(Game.flags||[]).map(f=>f.body),
       // 🛻 Welten, von denen eine Bodenprobe im Labor liegt ("MINZI-1" → "MINZI")
       roverBodies:[...new Set((Game.roverSamples||[]).map(x=>String(x).split("-")[0]))],
+      // 🧳 zahlende Gäste an Bord (s. ROLES.tourist)
+      tourists:touristsAboard(this.crewObjs),
       rescueLanded:!!this.rescueLanded,
       boosterLanded:!!this.statBoosterLanded,
       lzLanded:!!this.statLZLanded, shipLanded:!!this.statShipLanded,
@@ -20082,12 +20435,21 @@ const Flight = {
           "[Z] als Ziel an.", 12), 5600);
       }
       Game.science += am.sci;
-      const cash = missionCash(am);
+      /* 🧳 Gäste an Bord schlagen auf die Prämie auf (s. touristBonus). Der
+         Aufschlag wird SEPARAT ausgewiesen – sonst steht auf der Missionskarte
+         eine andere Zahl als im Toast und niemand weiß, woher der Unterschied
+         kommt. */
+      const cash = missionCash(am, this.crewObjs);
+      const cashBase = missionCash(am);
       Game.funds += cash;
+      this.statTourCash = (this.statTourCash||0) + (cash - cashBase);
       Game.activeMissions.splice(Game.activeMissions.indexOf(id),1);
       autoSave();
       const t = document.getElementById("milestoneToast");
-      t.innerHTML = "🏆 Mission erfüllt: "+am.name+" &nbsp;+"+am.sci+" 🧪 · +"+cash+" 🪙";
+      t.innerHTML = "🏆 Mission erfüllt: "+am.name+
+        (am.sci ? " &nbsp;+"+am.sci+" 🧪" : "")+" · +"+cash+" 🪙"+
+        (cash>cashBase ? ' <span style="color:var(--green)">(davon 🧳 +'+(cash-cashBase)+
+          " Gastprämie)</span>" : "");
       t.style.display="block";
       clearTimeout(this._toastT);
       this._toastT = setTimeout(()=>t.style.display="none", 5000);
@@ -20352,6 +20714,9 @@ const Flight = {
                 this.fromAsset ? "nur nach einem echten Start" :
                 "die Werbung zahlt erst ab "+(COM_ALT_MIN/1000)+" km Flughöhe"}</b>`
             : ""}
+        ${this.statTourCash
+          ? `<span>Gastprämie (${touristsAboard(this.crewObjs)}× 🧳 an Bord)</span><b style="color:var(--green)">+${this.statTourCash} 🪙</b>`
+          : ""}
         <span>Kontostand</span><b>🪙 ${Game.funds}</b>`}
       </div>`;
     const lbl = document.getElementById("modalNoShowLabel");
@@ -22701,15 +23066,31 @@ const Flight = {
        gehen MIT ein – dieselbe Zwei-Abschnitt-Rechnung wie im VAB
        (VAB.stageDeltaV), sonst zeigt die Halle eine andere Zahl als das HUD. */
     const mNow = this.mass();
-    let dvLeft = 0;
+    let dvLeft = 0, dvCrew = 0;
     if(s && s.isp){
       const b = (s.boost && s.boost.attached) ? s.boost : null;
       const mDry = mNow - (s.fuelLeft + s.srbLeft) - (b ? b.dry + b.fuelLeft : 0);
-      if(mDry > 0) dvLeft = VAB.stageDeltaV({mEnd: mDry,
-        coreFuel: s.fuelLeft + s.srbLeft, coreThrust: s.thrust + s.srbThrust, coreIsp: s.isp,
-        bDry: b ? b.dry : 0, bFuel: b ? b.fuelLeft : 0,
-        bThrust: b ? b.thrust : 0, bIsp: b ? b.isp : 0});
+      /* ⚠️ Der Spritbonus der Ingenieur*innen gehört MIT in die Restreichweite –
+         das Triebwerk verbraucht ja wirklich weniger (s. step()). Vorher rechnete
+         das HUD mit dem rohen Isp und meldete damit systematisch ZU WENIG Δv,
+         ausgerechnet für die Crew, die den Bonus mitgebracht hat. Wie viel davon
+         die Mannschaft beisteuert, steht als eigene Zeile darunter. */
+      // ⚠️ Gewichtet nach dem RESTvorrat – der Bonus schrumpft mit dem Flüssigtank
+      const eff = coreFuelEff(this.fuelEff(), s.fuelLeft, s.ispLiq, s.srbLeft);
+      if(mDry > 0){
+        const arg = {mEnd: mDry,
+          coreFuel: s.fuelLeft + s.srbLeft, coreThrust: s.thrust + s.srbThrust, coreIsp: s.isp,
+          bDry: b ? b.dry : 0, bFuel: b ? b.fuelLeft : 0,
+          bThrust: b ? b.thrust : 0, bIsp: b ? b.isp : 0};
+        const dvRaw = VAB.stageDeltaV(arg);
+        dvLeft = eff > 1 ? VAB.stageDeltaV(Object.assign({}, arg, {coreIsp: s.isp*eff})) : dvRaw;
+        dvCrew = dvLeft - dvRaw;
+      }
     }
+    // 🔧 »… davon +X m/s dank der Ingenieurin« – nur wenn es wirklich etwas ausmacht
+    const crewDvRow = dvCrew >= 1
+      ? `<div class="row"><span>${ROLES.ing.icon} davon Crew-Bonus</span><span style="color:var(--blue)">+${
+          dvCrew.toFixed(0)} m/s</span></div>` : "";
     // Bremsweg-Anzeige beim Sinkflug ohne Atmosphäre (Landehilfe)
     let brakeRow = "";
     if(!this.landed && !this.crashed && o.body.atmoH===0 && o.alt<25000){
@@ -22753,6 +23134,7 @@ const Flight = {
           : '<b style="color:var(--orange)">[R] zünden</b>'
       }</span></div>` : ""}
       <div class="row"><span>Δv (Stufe)</span><span>${dvLeft>0?dvLeft.toFixed(0)+" m/s":"–"}</span></div>
+      ${crewDvRow}
       ${brakeRow}
       <div class="row"><span>Masse</span><span>${(mNow/1000).toFixed(2)} t</span></div>
       <div class="row"><span>Temp. Umgebung</span><span>${this.ambTemp().toFixed(0)} °C</span></div>

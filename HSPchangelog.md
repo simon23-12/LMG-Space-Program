@@ -1555,3 +1555,320 @@ Positionen sind so gewählt, dass die Hallen außerhalb des Sicherheitszauns
 (r = 104) liegen und die Zufahrt bzw. der Crawlerway am Tor endet – die Rakete
 rollt also sichtbar aus der Halle zur Rampe. An der Polarstation liegt die Halle
 in der Flucht der Schneestangen.
+
+---
+
+## 2026-08-11 – Δv-Crewbonus · Warp-Bugfix nach Catch · Frachtraum-Bugfix · Starship-Licht · Weltraumtourismus
+
+Alles in `index.html`. Drei Bug-Reports von Simon, zwei Wünsche.
+
+### 1. Δv-Anzeige weist den Spritbonus der Ingenieur*innen aus (WUNSCH)
+
+»Wenn ich einen Astronauten dabei hab, der dank seines Levels Fuel spart – kannst du
+das in der Δv-Anzeige integrieren, sowas wie +X m/s dank Astronaut Y.«
+
+**Warum das überhaupt geht:** Der Bonus regelt den VERBRAUCH
+(`s.fuelLeft -= thrust·throttle/(isp·g₀·fuelEff)·dt`). Ein um `fuelEff` kleinerer
+Massenstrom bei gleichem Schub IST ein um `fuelEff` größerer spezifischer Impuls –
+Ziolkowski skaliert damit **exakt linear** mit, dasselbe Massenverhältnis mit
+`isp·eff`. Deshalb lässt sich der Bonus überhaupt als »+X m/s« ausweisen.
+
+**Neue Modulfunktionen** (bei `newRoster`):
+
+```js
+function pickCrewFor(stack){ … }          // EINE Quelle für die Crew-Auswahl
+function crewRoleLvl(crew, role){ … }     // höchstes Level einer Rolle
+function crewFuelEff(crew){ return 1 + 0.04*crewRoleLvl(crew, "ing"); }
+function coreFuelEff(eff, liqFuel, liqIsp, srbFuel){ … }
+```
+
+- ⚠️⚠️ **`pickCrewFor` ist der eigentliche Kern.** Die Auswahl (VAB-Handverlesene
+  zuerst, dann Rollen-Rotation nach wenigsten Flügen) stand vorher NUR in
+  `Flight.start`. Die Halle braucht sie jetzt ebenfalls – eine nachgebaute zweite
+  Auswahl wäre irgendwann von der echten abgewichen und hätte eine Zahl versprochen,
+  die der Flug nicht hält. `Flight.start` ruft jetzt dieselbe Funktion.
+- ⚠️⚠️ **`coreFuelEff` gewichtet nach dem IMPULS-Anteil (Treibstoffmasse × Isp),
+  NICHT nach dem Schubanteil.** Der Bonus wirkt nur auf den Flüssigtank; Feststoff
+  brennt mit fest verdrahteten 220 s ab. `stageDeltaV` fasst beides aber zu EINEM
+  Kern mit gemitteltem Isp zusammen, der Faktor muss dort also verwässert werden.
+  Der erste Wurf nahm den Schubanteil und lag grob daneben – gemessen an
+  Kapsel + Tank M + »Böller« + Vakuumtriebwerk mit einer LEGENDE an Bord:
+  echter Brand **+451,6 m/s**, Schubgewichtung **+127,7**, Impulsgewichtung
+  **+445,0**. (Grund: Ein Feststoffbooster feuert seinen Schub in kurzer Zeit ab,
+  während das Flüssigtriebwerk noch minutenlang weiterbrennt.)
+- `VAB.segStats` liefert dafür neu `ispLiq` – den Isp NUR der Flüssigtriebwerke;
+  `isp` mittelt seit jeher über Flüssig UND Feststoff.
+
+**Gemessen gegen einen echten Brand** (Δv numerisch als ∫ Schub/m dt, schwerkraftfrei,
+Kapsel + Tank M + Vakuumtriebwerk, Ingenieur auf LEGENDE = ×1,20):
+
+| Fall | gemessen | angezeigt |
+|---|---|---|
+| rein flüssig, ohne Ingenieur | 3234,1 m/s | 3233,9 m/s |
+| rein flüssig, mit LEGENDE | 3880,6 m/s | 3880,7 m/s |
+| **Bonus** | **+646,5** | **+646,8** |
+| flüssig + Feststoff, Bonus | +451,6 | +445,0 |
+| reiner Feststoff, Bonus | 0 | 0 |
+
+Brenndauer 158,0 → 189,5 s (+20 %), also genau die −4 %/Level × 5.
+
+**Anzeige.** In der Halle unter dem Δv jeder Stufe:
+
+```
+Δv ≈ 1703 m/s · TWR 4.92
+🔧 +341 m/s dank Fynn (LEGENDE · −17 % Verbrauch → Δv ≈ 2044 m/s)
+```
+
+- Genannt wird nur die BESTE Fachkraft – der Bonus ist das Maximum der Level, keine
+  Summe. Beide Namen zu nennen würde behaupten, die zweite Person trage auch etwas bei.
+- Die Sternenkette (`⭐⭐⭐⭐⭐`) im Fließtext bricht das 224 px schmale Info-Panel
+  zweizeilig um – deshalb steht dort der Stufenname (`LEVEL_NAMES`).
+- Die Prozentzahl ist der VERBRAUCH (`1 − 1/eff` = 17 %), nicht der Δv-Zuwachs (20 %).
+
+**Und im HUD** (`Δv (Stufe)`): Die Zeile rechnete mit dem rohen Isp und meldete damit
+systematisch ZU WENIG Δv, ausgerechnet für die Crew, die den Bonus mitbringt. Jetzt
+enthält sie ihn, und darunter steht eine eigene Zeile `🔧 davon Crew-Bonus +341 m/s`
+(gewichtet nach dem RESTvorrat, der Bonus schrumpft also mit dem Flüssigtank).
+Verifiziert: Halle und HUD zeigen dieselben Zahlen (2044 / +341 bzw. 1703 ohne).
+
+### 2. Zeitraffer bleibt nach einem geglückten Catch auf 50× (BUGFIX)
+
+**Symptom:** »Hab eben die Mechazilla-Mission erfolgreich gemacht, Booster wurde
+gecatcht, aber konnte im All danach nur 50× vorspulen, weil er denkt, der Booster
+sei noch unterwegs.« Im Bild stand dauerhaft »⏩ Booster-Landung läuft«.
+
+**Ursache:** In `Flight.step` stand
+
+```js
+if(this.booster && this.booster.state!=="landed" && this.booster.state!=="crashed" && …)
+```
+
+– eine Liste von Zuständen, und ausgerechnet **`caught`** fehlte darin. Der Deckel
+blieb damit für den Rest des Fluges stehen.
+
+**Fix:** `!b.doneT` als einzige Quelle für »noch unterwegs«. `doneT` setzen ALLE drei
+Ausgänge (landed, caught, crashed) und sonst nichts – beim Erweitern kann es also
+nicht wieder vergessen werden.
+
+```js
+if(this.booster && !this.booster.doneT && WARPS[this.warpI] > 50){ … }
+```
+
+Dieselbe Korrektur im Guard von `warpToEvent` (dort stand `state!=="landed"`, ein
+gecatchter Superheavy sperrte also auch den Zeitsprung ⏭ für den Rest des Fluges).
+
+Verifiziert (Warp auf 100 000 gesetzt, ein `step`): gecatcht **100 000** · gelandet
+100 000 · gecrasht 100 000 · noch unterwegs **50** · kein Booster 100 000.
+Ein Booster, der sein Ziel aufgegeben hat (`missed`), bremst weiterhin – er landet ja
+noch irgendwo.
+
+### 3. Nutzlast im Starship-Frachtraum flog mit dem Booster weg (BUGFIX)
+
+**Symptom:** »Mission Stationsausbau Solarfarm: hatte 2 Solarpanele im Starship dabei,
+aber [I] hat sie nicht genommen.«
+
+**Ursache:** `cargoInStarship` prüfte nur, ob IRGENDWO im Stapel ein Starship mit
+Frachtraum steckt – die Stapelposition war völlig egal:
+
+```js
+function cargoInStarship(stack, id){
+  return (CARGO_TYPES.includes(PARTS[id].type) || BAY_FITS.has(PARTS[id].type)) &&
+         stack.some(x=>PARTS[x].type==="starship" && PARTS[x].bay > 0);
+}
+```
+
+Simons beide Panele standen am unteren Ende der Stückliste, also **unter dem
+Superheavy und damit in Stufe 1**. Die Halle meldete trotzdem brav »📦 Im Rumpf:
+Solarpanele, Solarpanele«, und bei der Stufentrennung flogen sie mit dem Booster
+davon. Nachgerechnet an genau seiner Rakete (Screenshot): Gesamtmasse **44,57 t** und
+Leergewicht **9,07 t** stimmen aufs Kilo, Stufe 1 wog **29,87 t** = Superheavy 29,60 +
+Gitterflossen 0,15 + **2 × Solarpanel 0,06**, Stufe 2 exakt **14,70 t** = das Starship
+allein. Der Stapel war `[starship, gridfin, superheavy, solar, solar]`.
+
+**Fix:** `cargoInStarship` wird POSITIONSABHÄNGIG – ein Teil reist nur im Frachtraum,
+wenn das Starship in DERSELBEN Stufe steht:
+
+```js
+function sameStage(stack, i, j, sep){
+  const lo = Math.min(i,j), hi = Math.max(i,j);
+  for(let k=lo; k<hi; k++) if(isStageBreak(stack, k, sep)) return false;
+  return true;
+}
+function cargoInStarship(stack, id, idx){ … }   // idx = Stapel-Index
+```
+
+- ⚠️ Die Funktion braucht jetzt den **Index**: Bei zwei gleichen Teilen (»solar«,
+  »solar«) kann eines im Rumpf reisen und das andere nicht. Alle ~10 Aufrufstellen
+  geben ihn mit (`stackHeight`, `stackYBot`, `starshipNoseFree`, `buildRocketGroup`,
+  `CFD.profile`, `VAB.bayError`, `VAB.renderInfo`, `dockPortTop`, `rcsPorts`).
+- Kein Zyklus: `cargoInStarship` → `isStageBreak` → `autoSepIdx` → `isRadial`.
+- Kosten gemessen: `stackHeight` **2,57 µs** auf einem 9-Teile-Stapel gegen **43 µs**
+  für einen ganzen `Flight.step` – im Rauschen.
+
+**Dazu ein Warnkasten in der Halle** (`VAB.renderInfo`, unter »Frachtraum«), sonst
+sieht man nur, dass der Frachtraum leer ist, aber nicht warum:
+
+> ⚠️ **Solarpanele, Solarpanele** reisen NICHT im Frachtraum! Diese Teile stehen in
+> einer anderen Stufe als das Starship – bei der Stufentrennung fliegen sie mit dem
+> Booster davon […] In der Stückliste unten direkt ÜBER das Starship ziehen.
+
+**Und eine bessere Meldung von `[I]`.** Sie nannte stur `open[0]`, also das erste
+noch offene Modul – wer zwei Solarpanele für die Solarfarm dabeihatte und nur eines
+übrig hatte, las »Nächster Ausbau: Labormodul«. Jetzt wird das Modul gesucht, von dem
+am MEISTEN schon an Bord ist (Sortierung nach `miss.length − needs.length`, nicht nach
+`miss.length` – mit einem von zwei Panelen fehlt der Solarfarm genau ein Teil, dem
+Labormodul aber auch), und gesagt, was genau fehlt:
+
+> Fast! Für ☀️ Solarfarm »Sonnendeck« fehlt noch: Solarpanele (ausfahrbar) – hast du
+> es vielleicht in einer abgeworfenen Stufe gelassen? […]
+
+Verifiziert: richtig gebaut → Panele überleben die Trennung, `[I]` baut die Solarfarm
+ein · falsch gebaut → Warnkasten in der Halle, Panele fliegen ehrlich mit dem Booster
+weg · Regression: alle 15 Tutorial-Stacks unverändert, alle 63 Teile ohne `capError`.
+
+### 4. Bordscheinwerfer im Starship, schaltbar mit [⇧L] (WUNSCH)
+
+»Dezentes aber stylisches Detail: aerodynamisch passende, unauffällige Lichter, die
+auch per ⇧L angeschaltet werden können und das Schiff im Dunkeln beleuchten.«
+
+Neues Teile-Flag **`lamps:true`** an `starship` und `starshipTank` (wie `solar:<n>`,
+`navcomp`, `raptor` auch). Neue Konstante als EINE Quelle für Mesh und Licht:
+
+```js
+const SHIP_LAMPS = [
+  {u:0.70, a:4.712-0.62, dir:-1},   // oben, leuchtet abwärts
+  {u:0.70, a:4.712+0.62, dir:-1},
+  {u:0.30, a:4.712-0.62, dir:+1},   // unten, leuchtet aufwärts
+  {u:0.30, a:4.712+0.62, dir:+1}
+];
+```
+
+- ⚠️⚠️ **Alle Leuchten sitzen auf der LEE-Seite (−Z), niemals auf dem gekachelten
+  Bauch.** Das ist kein Geschmack: Dort steht beim Wiedereintritt das Plasma an, eine
+  Lampe wäre nach dem ersten Mal weg – beim echten Starship wird auf der
+  Hitzeschildseite deshalb nichts montiert. Die Kacheln decken +Z ± 0,42π ab, in der
+  Azimut-Zählung des Meshes (x = cos a, z = sin a) also a ∈ [−0,79 … 2,89]; die Werte
+  oben liegen um 3π/2 und damit sicher außerhalb.
+- `u` = Höhe als Anteil der Bauteilhöhe. Gemieden werden die Flaps (Heck 0,01–0,21 ·
+  Bug 0,715–0,845) und die Bullaugen (0,52–0,66).
+- **Mesh** (`buildPartMesh`, `case "starship"`, nur bei `p.lamps`): flache dunkle
+  Blende in der Hülle bei r·0,99, darin die Linse (`name:"lampLens"`, damit
+  `setLamps` sie umfärbt). Sie ragt 0,12 Einheiten heraus – rund 4 cm im Maßstab,
+  stört also weder Anströmung noch Umriss.
+  ⚠️ Das Linsen-Material wird PRO SCHIFF erzeugt, kein Singleton – sonst leuchten
+  alle Starships in der Szene mit (dieselbe Falle wie bei der EVA-Stirnlampe).
+- **Licht:** `Flight.setLamps` bekam eine Fabrik `spot(rad, y, a, dir, intens)`; der
+  Ring »Nachtschicht« und die Bordleuchten laufen jetzt beide durch sie. `hasLamps()`
+  prüft zusätzlich `PARTS[id].lamps`. Strom: derselbe Posten (0,4 ⚡/s).
+
+**⚠️⚠️ Intensität 3,5 statt der 4,5 des Rings – gemessen.** Der Ring sitzt an
+dunklen Bauteilen, der Starship-Rumpf ist poliertes Blech und steht draußen oft schon
+im Sonnenlicht. Gemessen an der gerenderten Silhouette (Magenta-Maske über
+`rocketGroup`, Mittelwert der Rumpfpixel / Anteil reinweißer Pixel):
+
+| Intensität | Rampe Mitternacht (Faktor) | Rampe ausgebrannt | Orbit ausgebrannt |
+|---|---|---|---|
+| 4,5 | 2,91 | 0,002 % | **2,29 %** |
+| **3,5** | **2,47** | 0 % | **1,62 %** |
+| 2,8 | 2,19 | 0 % | 1,46 % |
+| 2,2 | 1,94 | 0 % | 1,27 % |
+
+(Rumpf ohne Licht: Rampe Mittelwert 3,2 · Orbit 55,9 bei 0,13 % weiß.) Die Stufe von
+3,5 auf 4,5 kauft 0,44 Punkte Nachtwirkung für 0,67 Prozentpunkte weiße Pixel – ein
+schlechtes Geschäft; ohne Tonemapping ist bei 255 Schluss.
+
+**Kosten:** 4 SpotLights, gemessen **−0,14 ms** gegen ohne, also im Rauschen (deckt
+sich mit »8 Strahler +0,03 ms« vom Ring). Die ZAHL der Lichter bleibt der einzige
+echte Kostenfaktor (`NUM_SPOT_LIGHTS` im Shader-Schlüssel) – deshalb vier statt acht.
+
+⚠️ Die Fehlermeldung von `[⇧L]` heißt jetzt »Kein Licht an Bord!« statt »Kein
+Scheinwerferring an Bord!« und nennt das Starship.
+
+### 5. Weltraumtourismus: vierte Rolle im Kader + zwei Missionen (WUNSCH)
+
+»Füge noch 2 Astronauten hinzu: Touristen, geben mehr Geld pro geflogener Mission,
+gleiche Logik wie die anderen, mehr XP mehr Geld […] geben keine Wissenschaft, nur
+Geld. Crew-Kapazität der Vehikel nicht ändern.«
+
+**Neue Rolle** in `ROLES`:
+
+```js
+tourist:{icon:"🧳", name:"Weltraumtourist*in",
+         bonus:"+15 % Missionsprämie je Level (zahlender Gast)"}
+```
+
+Zwei neue Einträge in `newRoster()`: **Dennis** und **Anousheh** – benannt nach den
+echten ersten Weltraumtouristen (Dennis Tito 2001, Anousheh Ansari 2006; beide haben
+dafür monatelang im Sternenstädtchen trainiert, deshalb dürfen auch hier Gäste in die
+🎓 Ausbildung).
+
+Eigene Stufennamen (`TOURIST_LEVELS`, benutzt über `levelName(a)`): Neukund*in →
+Wiederholungsgast → Stammgast → Vielflieger*in → Prominenz → **IKONE**. »Rekrutin«
+passt nicht zu jemandem, der für den Flug bezahlt – und die Staffel erzählt zugleich,
+warum ein erfahrener Gast mehr einbringt (bekannt, bringt Sponsoren und Publikum mit).
+
+**Die Prämie** (`TOURIST_FEE = 0.15`):
+
+```js
+function touristBonus(crew){
+  let f = 0;
+  for(const a of (crew||[])) if(a.role==="tourist") f += TOURIST_FEE*(1 + crewLevel(a));
+  return f;
+}
+```
+
+- ⚠️ **ADDITIV je Gast**, anders als bei pilot/ing/sci (dort zählt nur das beste
+  Level – dort arbeitet ja auch nur eine Person an derselben Aufgabe). Zwei
+  Passagiere zahlen zwei Fahrpreise.
+- Der Sockel `1+lvl` sorgt dafür, dass sich auch ein brandneuer Gast lohnt – sonst
+  wäre der erste Tourismusflug ein reines Verlustgeschäft.
+- `missionCash(m, crew)` nimmt die Crew jetzt optional entgegen und kennt zusätzlich
+  ein Feld **`m.cash`**, das die Formel `300 + sci·20` überschreibt: Die
+  Tourismus-Missionen bringen keine Wissenschaft und wären sonst mit 300 🪙 bezahlt.
+- ⚠️ Die Missionskarte in der Zentrale kennt die Mannschaft noch nicht und zeigt den
+  Grundpreis; die Auszahlung im Flug rechnet mit den Gästen und weist den Aufschlag
+  **getrennt** aus (Toast »davon 🧳 +135 Gastprämie«, eigene Zeile im Flugbericht).
+
+**⚠️⚠️ Ein Gast wird NIE automatisch mitgeschickt.** `pickCrewFor` füllt freie Plätze
+weiterhin nur mit pilot/sci/ing auf – wer einen Gast mitnimmt, klickt ihn in der Halle
+bewusst an und gibt dafür einen Arbeitsplatz her. Automatisch mitgeschickt würde er
+jeden Flug verteuern und der Crew die Plätze wegnehmen. **`crewCapacity` bleibt
+unangetastet** (verifiziert: Leibniz I = 1, +Labor 2, Leibniz II = 3, +Labor 4,
+Starship = 6, Tanker/Sonde = 0).
+
+**Zwei neue Missionen** (`MISSIONS`, beide `sci:0`):
+
+| id | Name | cash | req | check |
+|---|---|---|---|---|
+| `tourist1` | Weltraumtourismus: der erste Gast | 900 | `land` | Gast an Bord + stabiler Leibniz-Orbit |
+| `tourist2` | Mondreise für Zahlende | 2600 | `tourist1`, `montiOrb` | Gast an Bord + Monti-Orbit |
+
+- ⚠️ Freigeschaltet erst nach »Sichere Rückkehr«: Wer Gäste mitnimmt, muss vorher
+  bewiesen haben, dass er Menschen auch wieder herunterbringt. Das verhindert, dass
+  die AG ihren ersten bemannten Flug ausgerechnet mit einem zahlenden Gast macht.
+- Neues Feld im Zustandsobjekt von `checkMissions`: `tourists: touristsAboard(this.crewObjs)`.
+- `tourist1` trägt einen `orbitGoal`-Ring (blau → grün wie überall).
+
+**`migrateGame`** reicht Bestands-Saves die beiden Gäste nach – über den NAMEN, nicht
+über die Kaderlänge (die wächst auch durch gerettete Verschollene). Ohne das ließen
+sich die Missionen in einer laufenden Karriere gar nicht erfüllen.
+
+**Gemessen** (Grundpreis 900 🪙):
+
+| Besetzung | Prämie |
+|---|---|
+| ohne Gast (auch mit LEGENDE-Pilot) | 900 |
+| 1 Neukund*in | 1 035 |
+| 1 IKONE | 1 710 |
+| 2 Neukund*innen | 1 170 |
+| 2 IKONEN | 2 520 |
+
+Verifiziert: ohne Gast löst `tourist1` **nicht** aus (0 🪙) · mit Gast im
+Leibniz-Orbit ja · `tourist2` nur im MONTI-Orbit und nur mit Gast (2 990 🪙 = 2600 ×
+1,15) · Gäste sammeln XP wie alle anderen (nach einem Orbitflug 0 → 3 XP,
+»Wiederholungsgast«) und lassen sich für dieselben 310 🧪 bis zur IKONE ausbilden ·
+die Rollen-Rotation füllt ein Starship (6 Plätze) weiterhin mit pilot/sci/ing.
+
+**Kleinkram mitgezogen:** Die Missionskarte blendet die Wissenschaftszeile bei
+`sci:0` aus und zeigt stattdessen »+ 🧳 Gast«; der Toast nennt 🧪 nur, wenn es welche
+gibt; die Erklärzeile unter der Crew-Auswahl beschreibt die neue Rolle.
