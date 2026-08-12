@@ -1943,10 +1943,36 @@ der einzige, in dem ein Schiff **ohne einen Tropfen Sprit** sicher stehen bleibt
   (sonst ginge `[I]` nicht mehr), `[L]` dockt ab.
 
 ### 🆘 Verschollene im All (`LOST_CREW` / `spawnLostCrew` / `Game.lostRescued`)
-Fünf Astronaut*innen früherer Programme treiben in Leibniz-Orbits (140 · 320 · 700 · 1400 ·
-2400 km, kreisförmig – `assetPos` kennt nichts anderes). Freigeschaltet mit der ersten
-Rettung (`rescue1`); `spawnLostCrew()` legt die Wracks an (idempotent über `a.lost`) und wird
-sowohl in `checkMissions` beim Abschluss von `rescue1` als auch in `migrateGame` gerufen.
+**Sechs** Astronaut*innen früherer Programme treiben in Leibniz-Orbits (180 · 140 · 320 ·
+700 · 1400 · 2400 km, kreisförmig – `assetPos` kennt nichts anderes). `spawnLostCrew()` legt
+die Wracks an (idempotent über `a.lost`).
+- ⚠️⚠️ **`lost0` (Flag `first`) ist das ZIEL der Mission »Rettungsmission!« (`rescue1`)
+  selbst und wird deshalb schon vorher angelegt** – nämlich sobald `rescue1` verfügbar ist
+  (`rescue1Pending()`, also mit erledigtem `dock1`). Ohne ihn war die Mission **unspielbar**:
+  Sie prüft `s.rescueLanded`, legte aber nie ein Ziel an, und die fünf übrigen entstehen erst
+  mit ihrem ABSCHLUSS. Das einzige andere mögliche Ziel wäre eigene gestrandete Crew – die
+  hat nur, wer vorher aus Versehen eine Mannschaft ohne Rückflug-Δv im All zurückgelassen
+  hat. »Ich kann kein Wrack per [Z] anwählen, weder von der Startrampe noch vom Orbit«
+  (Bug-Report Simon) – völlig richtig, es gab schlicht nichts anzuwählen. ⚠️ Der
+  Anwähl-Mechanismus war NIE kaputt (nachgemessen: `targetList()` liefert ein vorhandenes
+  Wrack auf der Rampe wie im Orbit) – es fehlte das Objekt.
+- ⚠️ Seine **180-km-Bahn liegt bewusst dicht über der Station** (100 km): Wer `dock1` hat –
+  die Voraussetzung von `rescue1` –, kann genau dieses Rendezvous schon fliegen. Die Mission
+  ist die Belohnung fürs Gelernte, kein neues Kunststück.
+- ⚠️⚠️ **`spawnLostCrew` steigt nicht mehr global aus, sondern PRO EINTRAG**
+  (`l.first ? (rescue1Pending() || rescueUnlocked()) : rescueUnlocked()`) und wird an **drei**
+  Stellen gerufen: `checkMissions` beim Abschluss von **`dock1`** (legt `lost0` an) und von
+  `rescue1` (die fünf übrigen), jeweils gefolgt von `spawnAssets()`, damit das Wrack sofort
+  in Karte und [Z] auftaucht statt erst beim nächsten Flug – und in **`migrateGame`**. ⚠️
+  Letzteres ist für LAUFENDE Spielstände entscheidend: Steht `rescue1` dort schon offen, kann
+  `dock1` nicht noch einmal erfüllt werden (es liegt ja in `Game.done`), das Wrack entstünde
+  also nie.
+- ⚠️ In der Sektion »🆘 Rettungsmissionen« der Missionszentrale wird `first` **nicht doppelt
+  geführt** – solange `rescue1` offen ist, steht er als Mission darüber; die Sektion selbst
+  geht ohnehin erst mit `rescueUnlocked()` auf und zählt ihn danach normal mit (»1 / 6«).
+- ⚠️ **Der alte Weg bleibt offen:** `rescue1` lässt sich weiterhin mit EIGENER gestrandeter
+  Crew erfüllen. Dann bleibt `lost0` oben und taucht danach in den Nebenmissionen auf
+  (verifiziert: 6 Wracks, alle über [Z] anwählbar, keine Duplikate).
 - ⚠️⚠️ **BEWUSST KEINE `MISSIONS`-Einträge.** Fünf davon würden die 1–3 Vertragsplätze der
   Hauptlinie belegen, und eine Rettung ist Gelegenheitsarbeit: Man fliegt hoch und nimmt mit,
   wen man erreicht. Sie stehen deshalb als eigener Abschnitt in der Missionszentrale (wie
@@ -1960,6 +1986,10 @@ sowohl in `checkMissions` beim Abschluss von `rescue1` als auch in `migrateGame`
   gibt es weder das rosa Anflug-✛ noch den ◆-Marker noch die HUD-Zielzeile, und man sucht
   eine 40-m-Kapsel in einem 600-km-Orbit von Hand (Bug-Report Simon). Angeboten werden nur
   Wracks um den Körper, in dessen Sphäre man gerade steckt.
+- ⚠️ **`cycleTarget` erklärt am Ende der Liste, WARUM kein Wrack dabei ist** – zwei Fälle,
+  beide gemeldet: Es umkreist einen anderen Körper (dann bewusst kein Ziel), oder es gibt
+  gerade keinen Rettungsfall. Vorher stand dort nur »Ziel abgewählt – freier Flug«, und man
+  suchte auf der Rampe wie im Orbit weiter.
 
 ### Orbitale Tankstellen (`checkTanker` / `pumpFromAsset` / `pumpToAsset`)
 Ein geparkter Tanker heißt **»Tanker ⛽ #1«, »#2« …** (`nextTankerName()` vergibt die
@@ -3005,18 +3035,57 @@ Superheavy** eine zweite, grüne Zeile »♻️ mit Bergung« samt Verlust und L
   auch bei Triebwerk/Tank/Triebwerk in derselben Stufe, denn ein Triebwerk mitten im
   Stack ist genauso Unfug. Verifiziert: alle 15 Tutorial-Stacks bleiben gültig),
   max. EIN `sideboost`-Paket, max. EIN `srb` UND max. EIN `superheavy` pro STUFE (⚠️ Seitenbooster waren bis Juli 2026 zwei pro Stufe – ein Δv-Cheat, den Simon gemeldet hat: Ein Paket IST schon der ganze Kranz (»×2« = 2 Booster, »×4« = 4, alle zünden und trennen gemeinsam), zwei Pakete waren also 4 bzw. 8 Booster mit doppeltem Treibstoff – und `buildRocketGroup` malt trotzdem nur EINEN Kranz, man sah den Cheat der Rakete nicht einmal an. Gewollt sind 2 bzw. 4 Booster insgesamt je Stufe) (sonst Gratis-Δv durch Stapeln; zwei Superheavys in einem Segment waren 52 t geschenkter Treibstoff), dazu `bayError` für den Starship-Frachtraum. Guards in `VAB.add`, `dropAt` (Drag&Drop neu UND move) UND `validate()` (fängt gespeicherte Hangar-Raketen). ⚠️ `VAB.add` prüft `capError` seit dem Superheavy-Cap für **JEDES** Teil (vorher nur für sideboost/srb) – der Probe-Stack muss dabei an der Stelle eingefügt werden, an der das Teil wirklich landet (Kapsel/Schirm oben, Rest unten). Getrennte Stufen bleiben erlaubt: Superheavy + Stufentrenner + Superheavy ist eine legitime zweistufige Rakete. Start zieht Kosten ab (`UI.launch`, `Flight.launchCost`), Bergung nur bei Landung auf LEIBNIZ (`settleCrewAndAssets` → `statRefund`, voller Restwert des übrigen Stacks). Crash/All = Totalverlust. Alte Saves: `migrateGame()`.
-- **Wiedereintritts-Hitze (tödlich!):** in `step()`: sinkend + `v>1600` + `heat=rho·v³>2e5` → ohne Schutz wächst `heatDmg` um `(0.12·sev + heat/5e8)/s` mit `sev = min(1, heat/1.5e7)` → bei 1 verglüht (explode, Crew-Schleudersitz-Meldung). Die Warn-MELDUNG kommt weiterhin erst ab 1.5e7, sonst stünde sie minutenlang in dünner Luft im Bild. Suborbitale Hüpfer (<1600 m/s) bleiben safe – diese Grenze ist die didaktische und unverändert (echte Testflüge: Apogäum 17/22 km, vmax 314/560 m/s, heatDmg 0.00).
-  - ⚠️⚠️ **Der Grundschaden darf NICHT an einer harten Schwelle hängen** (früher: nur bei `heat>1.5e7`, dann volle `0.12/s`). `cdA` ist FEST (4, unabhängig von der Raketengröße), also entscheidet allein die MASSE, wie hoch ein Schiff abbremst – und ein LEICHTES Schiff verliert seine Bahngeschwindigkeit so weit oben, dass es die Schwelle nie reißt. Gemessen an einer 0,9-t-Kapsel aus 500 km: Spitzenwert `rho·v³` = **1,3e7**, und dort war v schon bei 1260 m/s ⇒ heatDmg **0,00**, heile Landung ohne jeden Hitzeschild (Bug-Report Simon). Ausgerechnet die Anfänger-Sonde kam durch, die schwere Rakete starb. A/B auf identischer Bahn (heatDmg beeinflusst die Bahn nicht, also einfach pro Schritt zurücksetzen und beide Formeln mitintegrieren): leichte Kapsel ALT 0,00 → NEU verglüht bei 49 km · schwer ALT 39 km → NEU 48 km · flaches Aerobraking Pe 55/65 km ALT 0,00 → NEU 57/54 km.
-  - ⚠️ **NICHT die Schrittweite/der Zeitraffer war schuld** (naheliegende Vermutung): 1×/5×/50×/500× liefern dasselbe Ergebnis, und dieselbe Bahn mit dt 0,02 gegen dt 0,83 stimmt überein. Auch `maxDt` ist nahe am Planeten fein (bei 600 km Höhe schon 1,3 s) – die 600-s-Schritte gibt es nur weit draußen.
-  - Schutz = `shield`-Teil ODER Starship **in Bauchlage**: Kacheln nur am Bauch (+Z körperfest), `dot(+Z, airVel) > 0.5` – Nase voran = Tod (eigene Warn-/Crash-Meldungen »Kacheln zeigen nicht in den Wind«, Tutorial "starship" warnt entsprechend).
-  - ⚠️⚠️ **Dazu gehört zwingend der Zweig `belly.state==="flop" && wind > 0`:** `updateBelly` legt die Nase WAAGERECHT, der Bauch zeigt also nach UNTEN – beim flachen Wiedereintritt kommt der Wind aber noch fast von vorn. Gemessen: `Bauch·Wind` = **0,10** durchgehend von 74 bis 50 km, über 0,5 steigt es erst im steilen Endfall. Solange der Schaden erst ab ~33 km begann, fiel das nie auf; mit dem Start bei ~57 km verglüht ein KORREKT geflogenes Starship in Bauchlage sonst bei 48 km. Verifiziert: [C]-Bauchlage heatDmg 0,00 · Nase voran verglüht bei 48 km.
-  - **Aus dem Orbit ohne Hitzeschild = immer Tod**, jetzt auch für leichte Schiffe und für flache Aerobraking-Tricks. Mit Schild: sichere Landung (flach, steil und aus 5000 km Apogäum getestet, heatDmg 0,00). Reset `heatDmg` in start().
+- ⚠️⚠️ **Wiedereintritts-Hitze (`HEAT` / `Flight.heatState` / `updateTemps`, August 2026 komplett neu):** Es entscheidet **die Temperatur der AUSSENHAUT** – also genau die Zahl, die auch im HUD steht. Vorher waren das ZWEI Rechnungen ohne Bezug zueinander: `updateTemps` zeigte eine mit der Luftdichte gedämpfte Staupunkt-Temperatur, `step()` sammelte parallel einen abstrakten `heatDmg` aus `rho·v³`. Gemessen am Starship aus 200 km (Pe 30, prograde) verglühte das Schiff dadurch **bei 47,4 km Höhe mit +23 °C angezeigter Temperatur**; der Schaden begann bei 63,3 km und **−131 °C**, die Warnung hing an `rho·v³ > 1,5e7` und wurde auf dieser Bahn (Maximum 3,6e6) nie erreicht, Plasma gibt es erst ab 600 °C. Sichtbar passierte also bis zur Todesmeldung gar nichts – »die Vehikel verpuffen einfach« (Bug-Report Simon).
+  - **Die Kette:** Sutton-Graves `q̇ = 1,74e-4·√(ρ/Rn)·v³` → Strahlungsgleichgewicht `T = (q̇/σε)^¼` → Haut folgt mit echter Wärmebilanz `dT/dt = (σε/C)(T_eq⁴ − T⁴)` → Schaden nur ÜBER der Materialgrenze: `heatDmg += (T−limit)/HEAT.dmgK·dt`. Bei 1 bricht das Schiff auseinander (`burnUp`, s. u.). Reset in `start()`.
+  - ⚠️⚠️ **`q̇` ist EXAKT die Formel des Windkanals** (`CFD.aero`, Modus »reentry«) – Kanal und Flug sagen damit endlich dasselbe, und `CFD.aero` liefert seine Materialgrenze ebenfalls aus `HEAT`. ⚠️ Der Kanal zeigt aber bewusst **kein ✅/☠️ an seiner Referenzzahl**: Er rechnet eine feste Lage (2300 m/s in 40 km, Heck voran), der echte Flug taucht tiefer ein – dieselbe ungeschützte Kapsel kommt im Kanal auf 548 °C, im Flug auf 821 °C. Ein Häkchen hätte »hält« behauptet, wo der Flug zerfällt.
+  - ⚠️⚠️ **Die Materialgrenzen sind echte Werkstoffwerte, keine Balancing-Zahlen:** `bare` 550 °C (Alu-Leichtbau – deshalb braucht jede Rakete einen Schild) · `steel` 820 °C (Starship-Edelstahl – deshalb baut SpaceX daraus) · `tiles` 1500 °C (Keramikkacheln, NUR am Bauch) · `shield` 2400 °C (ablativ). ⚠️ Sie sind auf **Leibniz'** Verhältnisse geprüft (Orbitalgeschwindigkeit ~2400 m/s); `v³` reagiert extrem empfindlich, ein anderer Planet braucht eine Neumessung.
+  - ⚠️⚠️ **Die THERMISCHE TRÄGHEIT ist der Grund, warum spätes [C] noch rettet.** `HEAT.k = σε/C = 1,15e-11` entspricht C ≈ 4,2 kJ/(m²K), also gut 8 kg/m² Blech – eine Rakete ist eine Blechdose. Die T⁴-Rückkopplung macht das Abkühlen bei Rotglut von selbst schnell und knapp über Umgebungstemperatur langsam. Gemessenes **Reaktionsfenster ab der ersten Grenzüberschreitung: rund 75 s** (Ap 133 / Pe 20 km, Nase voran: [C] nach 0 s → Schaden 0,00 · 20 s → 0,16 · 45 s → 0,59 · 60 s → 0,91, alle gerettet · 90 s → Zerfall). ⚠️ Der Schritt wird auf das Gleichgewicht geklemmt (`if(|dT|>|gap|) dT = gap`), sonst schwingt er im Zeitraffer über. Verifiziert über dt 0,05 → 1,3 s: Spitzentemperatur 1030 → 1031 °C, Ergebnis identisch.
+  - ⚠️⚠️ **Der Nasenradius trägt die Orientierung – es gibt KEINEN Autopilot-Sonderfall mehr.** `Rn = rmax·(0,25 + 1,25·(1−cos²α))·(Schild ? 1,8 : 1)`: Ein quer liegender Rumpf ist stumpf (die Stoßfront steht weit vor ihm, die Hitze bleibt in der Luft), ein längs angeströmter spitz – deshalb legt sich das echte Starship quer und hat jede Kapsel einen flachen Boden. Die Kachel-Grenze läuft stetig mit `smoothstep(Bauch·Wind, −0,05, 0,35)` von `steel` nach `tiles`. **Der frühere Zweig »`belly.state==="flop"` zählt auch« ist ersatzlos weg** (er war nötig, weil der alte Test `Bauch·Wind > 0,5` verlangte, im flachen Eintritt aber nur 0,10 anliegt). Genau das war Simons Wunsch: Wer von Hand richtig hinlegt, ist genauso geschützt. Verifiziert: Bauch im Wind **von Hand, ohne [C]**, Pe 40/30/15 km → 737/769/810 °C, Schaden **0,00**; [C] bei 70/60/50/40/32 km → alle 0,00.
+  - **Regression der didaktischen Aussagen** (alle neu gemessen, Spitzentemperatur / Ergebnis): Kapsel + Schild 640 °C heil · Kapsel ohne Schild 821 °C zerfällt · leichte 2,15-t-Sonde ohne Schild aus 500 km 885 °C zerfällt (der alte »kam heil durch«-Bug bleibt gefixt) · Rückkehr aus 5000 km mit Schild 829 °C heil · Aerobraking Pe 55 km 738 °C zerfällt · Pe 65 km zerfällt nach 13 h Spielzeit (Schlupfloch bleibt zu) · **suborbitaler Hüpfer 27 °C, Schaden 0,00** · **normaler Aufstieg in den Orbit 116 °C, Schaden 0,00** · Starship Nase voran über 5 Periapsen (0–50 km) 1003–1146 °C, **zerfällt immer**.
+  - **Sichtbarkeit** (das war der halbe Bug): HUD zeigt ab 72 % der Grenze zusätzlich »/ 820 °C max« und eine Zeile **»🔥 Struktur – 46 % verbrannt«**; Warnstufen bei 20/50/80 % (`HEAT.warn`); Abbrand-Funken ab `HEAT.glow` = 600 °C – **dieselbe Schwelle, ab der die HUD-Zeile rot wird**, statt der alten `rho·v³ > 3e7`, die auf einem normalen Wiedereintritt nie erreicht wurde. Ein ablativer Schild sprüht mit (das IST seine Funktionsweise), ab echtem Schaden kommen dunkle Materialbrocken dazu.
+  - **Kosten:** `updateTemps` 0,70 µs je `step` (davon `heatState` 0,42) gegen 9,06 µs für den ganzen `step`.
+
+#### 🔥 Verglühen als Vorgang: `burnUp()` / `stepBurnUp()` statt `explode()`
+»Bekommst du das hin, dass die richtig in der Atmosphäre verglühen?« (Wunsch Simon). Ein
+Wiedereintrittskörper verpufft nicht, er zerfällt: Die Struktur gibt an einer Stelle nach,
+die Stücke trennen sich, taumeln – und weil jedes für sich leichter ist, bremst es härter
+und bleibt als leuchtender Schweif zurück. `explode()` bleibt für Aufschlag, Gasriese und
+Sonne unverändert.
+- Der Stapel reißt an den **Bauteilfugen** (echte Teilstapel aus `buildRocketGroup` – man
+  erkennt seinen Tank wieder), dazu 9 kleine Bruchstücke; alles taumelt, glüht von
+  hellorange über rot nach dunkelrot ab, zieht Funken und zerplatzt gestaffelt (klein
+  2–6 s, groß 4,5–10 s).
+- ⚠️⚠️ **Ein Stack mit nur EINEM Bauteil hat keine Fuge** – und das ist der häufigste Fall
+  (ein Starship fliegt allein zurück). Dann bricht der **Rumpf** selbst: drei geborstene
+  Rohrsektionen im Schiffsdurchmesser, `DoubleSide`, sodass man in die Bruchstelle
+  hineinsieht. Ohne diesen Zweig entstanden nur die neun Fetzen und der »Zerfall« sah aus
+  wie das alte Verpuffen mit Funken.
+- ⚠️⚠️ **Materialien GEKLONT**, bevor sie zum Glühen gebracht werden. `buildRocketGroup`
+  verteilt die `MAT.*`-Singletons, die auch in Halle, Rampe und Station hängen – dieselbe
+  Falle wie bei den Teile-Icons.
+- ⚠️⚠️ **`step()` braucht einen eigenen Zweig** (`if(this.burnT!==undefined) this.stepBurnUp(dt)`
+  im `crashed`-Rücksprung), sonst steht die Wolke im ersten Bild still und man sieht nichts.
+- ⚠️⚠️ **Die Kamera muss mit.** `world` wird pro Frame um −`Flight.pos` verschoben; ein
+  eingefrorener Ursprung ließe die mit 2,4 km/s weiterfliegende Wolke in einem Wimpernschlag
+  aus dem Bild rasen (gemessen: nach 3 s nur noch leerer Himmel). `this.pos` zieht deshalb
+  dem **Schwerpunkt der Trümmer** nach, und `camDist` zieht auf (`far·2,2 + H·1,4`, Deckel
+  2600, **nur nach außen** – ein von Hand herausgezoomter Blick soll nicht bekämpft werden).
+- ⚠️⚠️ **`kA` (= cdA/m) der Stücke ist gemessen:** Der erste Wurf stand bei 0,010…0,030 (das
+  40- bis 110-fache des Schiffs) – für ein Blechstück nicht abwegig, im Bild unbrauchbar:
+  bei 23 km und 2070 m/s über 200 g Bremsverzögerung, die Stücke standen sofort still und
+  lagen nach 1,4 s **273 m** auseinander. Jetzt das 2- bis 3-fache des Schiffswerts
+  (2,7e-4): groß 3e-4…5e-4, klein 5e-4…9e-4 ⇒ die Wolke zieht über einige Sekunden auf gut
+  150 m auf (25 m nach 1,5 s, 58 m nach 3,5 s).
 
 #### Plasma-Optik beim Wiedereintritt (`buildPlasma` / `PLASMA_*_VERT/FRAG`)
 Rein visuell, gesteuert in `frame()`; die Hitze-PHYSIK bleibt in `step()` (heatDmg).
 `Flight.plasmaGroup` wird **einmal lazy** gebaut und hängt an `scene` (das Schiff IST der
-Szenen-Ursprung); +Y der Gruppe = windabgewandt. Intensität `gI = (shipTemp−600)/900`
-(= ab roter HUD-Temperatur), aus bei map/landed/crashed/`alt > atmoH`/airVel < 600.
+Szenen-Ursprung); +Y der Gruppe = windabgewandt. Intensität `gI = (shipTemp−460)/620`,
+aus bei map/landed/crashed/`alt > atmoH`/airVel < 600. ⚠️ Das Fenster ist im August 2026
+auf die neue Hauttemperatur nachgezogen worden (vorher 600/900): `shipTemp` war eine mit
+der Luftdichte gedämpfte Staupunkt-Temperatur und lief tief unten auf über 1100 °C, heute
+ist es die Temperatur der Außenhaut und erreicht in Bauchlage 636 °C – mit dem alten
+Fenster wäre ein KORREKT geflogener Wiedereintritt mit gI = 0,04 unsichtbar geblieben.
 Alles danach läuft über **Uniforms** – kein Puffer wird je neu hochgeladen (3 Draw-Calls,
 5688 + 1440 Dreiecke, gemessen **0,07 ms/Frame**). Drei Bestandteile:
 1. **Stoßfront** (`PLASMA_CAP_*`): Paraboloid-**Schale**, kein gefüllter Kegel. Deckkraft

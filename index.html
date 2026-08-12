@@ -2319,6 +2319,25 @@ function coreFuelEff(eff, liqFuel, liqIsp, srbFuel){
    ⚠️ `xp` ist der Grund, warum man sie holt: 25 XP = »Veteran*in« (XP_LEVELS),
    40 = LEGENDE. So jemanden bekommt man über die Ausbildung nur für 310 🧪. */
 const LOST_CREW = [
+  /* ⚠️⚠️ `first` = das ZIEL der Mission »Rettungsmission!« (rescue1) SELBST – und
+     deshalb der einzige Eintrag, der schon VOR ihr im Orbit treibt.
+     Grund (Bug-Report Simon, August 2026): »ich wollte gerade die erste
+     Rettungsmission spielen. ich kann kein Wrack per Z anwählen. weder von
+     leibniz startrampe noch vom orbit.« – Völlig richtig, es gab schlicht nichts
+     anzuwählen. `rescue1` prüft `s.rescueLanded`, hat aber nie ein Ziel angelegt:
+     Die fünf Verschollenen unten entstehen erst NACH ihrem Abschluss
+     (`spawnLostCrew` hing an `rescueUnlocked()`), und ein eigenes Wrack hat nur,
+     wer vorher aus Versehen selbst eine Crew im All zurückgelassen hat. Ein
+     Henne-Ei-Problem: Die Mission ließ sich annehmen, ihr Text sagte »Wähle das
+     Wrack im Flug mit [Z] als Ziel«, und dann war da nichts.
+     ⚠️ Die 180-km-Kreisbahn liegt bewusst dicht über der Station (100 km): Wer
+     `dock1` geschafft hat – die Voraussetzung von rescue1 –, kann genau dieses
+     Rendezvous bereits fliegen. Das ist die Belohnung fürs Gelernte, kein neues
+     Kunststück. */
+  {id:"lost0", name:"Nele Brandt", role:"ing", xp:28, alt:180000, cash:1000, first:true,
+   story:"Flugingenieurin der Vorgänger-AG. Ihre Kapsel kam nach dem Aussetzen eines "+
+         "Satelliten nicht mehr auf Kurs – seither kreist sie 80 km über der »Großen Pause« "+
+         "und hört jeden Funkspruch mit, den ihr dort oben wechselt."},
   {id:"lost1", name:"Wanda Kirchhoff", role:"pilot", xp:25, alt:140000,  cash:1200,
    story:"Testpilotin der ersten Stunde. Ihre Oberstufe zündete nicht mehr – seitdem "+
          "kreist ihre Kapsel im tiefen Orbit und funkt jeden Morgen dasselbe Wetter."},
@@ -2337,13 +2356,25 @@ const LOST_CREW = [
 ];
 function rescueUnlocked(){ return (Game.done||[]).includes("rescue1"); }
 function lostRescued(id){ return (Game.lostRescued||[]).includes(id); }
-/* Die Wracks der Verschollenen in `Game.assets` anlegen – einmal, sobald die
-   Nebenmissionen offen sind. ⚠️ Idempotent (prüft `lost`), damit weder ein
-   zweiter Aufruf noch ein Spielstand-Import Doppelgänger erzeugt. */
+/* Steht die Mission »Rettungsmission!« (rescue1) an? Dann muss ihr Ziel (`first`)
+   schon da sein – s. den Kommentar bei LOST_CREW. Bewusst NICHT an
+   `Game.activeMissions` gekoppelt, sondern an die Verfügbarkeit: Wer den
+   Vertragsplatz gerade anderweitig belegt hat, soll trotzdem hochfliegen und
+   nachsehen dürfen. */
+function rescue1Pending(){
+  const m = MISSIONS.find(x=>x.id==="rescue1");
+  return !!m && missionAvailable(m);
+}
+/* Die Wracks der Verschollenen in `Game.assets` anlegen.
+   ⚠️ Idempotent (prüft `lost`), damit weder ein zweiter Aufruf noch ein
+   Spielstand-Import Doppelgänger erzeugt – die Funktion darf deshalb überall
+   aufgerufen werden, wo sich der Missionsstand ändert. */
 function spawnLostCrew(){
-  if(!rescueUnlocked()) return;
   Game.assets = Game.assets||[];
   for(const l of LOST_CREW){
+    // Das Ziel von rescue1 treibt schon vor der Mission dort, alle anderen
+    // gehen erst mit ihrem Abschluss auf.
+    if(!(l.first ? (rescue1Pending() || rescueUnlocked()) : rescueUnlocked())) continue;
     if(lostRescued(l.id)) continue;
     if(Game.assets.some(a=>a.lost===l.id)) continue;
     Game.assets.push({kind:"wreck", lost:l.id, body:"LEIBNIZ", alt:l.alt,
@@ -2544,6 +2575,66 @@ const SURVEY_PE = 200000, SURVEY_INC = 75;
    70 km ist die Luft so dünn, dass sie nichts mehr ausmacht – dort schon zu
    sperren würde nur beim Aufstieg nerven. */
 const PANEL_SAFE_ALT = 50000;
+
+/* ⚠️⚠️ WIEDEREINTRITTSHITZE – EIN Modell für Anzeige, Schaden und Optik (August 2026)
+   ----------------------------------------------------------------------------------
+   Vorher standen hier ZWEI voneinander unabhängige Rechnungen: `updateTemps` zeigte
+   im HUD eine gedämpfte Staupunkt-Temperatur, und `step()` sammelte parallel dazu
+   einen abstrakten `heatDmg` aus `rho·v³`. Beide hatten nichts miteinander zu tun –
+   und genau das war der Bug-Report Simon (»die Vehikel verpuffen einfach«):
+   Gemessen am Starship aus einem 200-km-Orbit verglühte das Schiff bei **47,4 km
+   Höhe – mit 23 °C angezeigter Schiffstemperatur**. Der Schaden lief ab 63 km
+   (bei −131 °C!) los, die Warnung hing an einer Schwelle (`rho·v³ > 1,5e7`), die auf
+   dieser Bahn NIE erreicht wurde (Maximum 3,6e6), und Plasma gibt es erst ab 600 °C.
+   Für den Spieler passierte also bis zur Todesmeldung sichtbar überhaupt nichts.
+   Jetzt entscheidet EINE Größe, und zwar genau die, die auch im HUD steht: die
+   **Temperatur der Außenhaut**.
+   1. Heizrate am Staupunkt nach **Sutton-Graves** `q̇ = 1,74e-4·√(ρ/Rn)·v³` [W/m²] –
+      exakt die Formel, die der Windkanal (`CFD.aero`, Modus »reentry«) seit jeher
+      anzeigt. Damit sagen Windkanal und Flug endlich dasselbe.
+   2. Gleichgewichtstemperatur aus der **Abstrahlung** `T = (q̇/(σ·ε))^¼`.
+   3. Die Haut läuft dieser Temperatur mit ECHTER Wärmekapazität hinterher
+      (`dT/dt = (σε/C)·(T_eq⁴ − T⁴)`) – deshalb heizt sie träge auf UND kühlt wieder
+      ab, sobald man richtig orientiert. Das ist der Grund, warum [C] auch SPÄT noch
+      rettet (zweiter Teil des Bug-Reports).
+   4. Schaden gibt es erst über der Grenztemperatur des MATERIALS – und die hängt
+      an dem, was im Wind steht.
+   ⚠️ `Rn` ist der Nasenradius und der eigentliche Hebel: stumpf = kühl (die
+   Stoßfront steht weit vor dem Körper), spitz = heiß. Deshalb hat jede echte Kapsel
+   einen flachen Boden, und deshalb legt sich das Starship quer. Das Modell rechnet
+   ihn aus der ANSTRÖMRICHTUNG (s. Flight.heatState) – ein quer liegender Rumpf ist
+   stumpf, ein längs angeströmter spitz. Damit wirkt die Bauchlage über die
+   Geometrie und braucht keinen Sonderfall »Autopilot läuft« mehr.
+   ⚠️ Die Grenzen sind bewusst ECHTE Werkstoffwerte: Alu gibt bei ~550 °C nach
+   (deshalb braucht jede Rakete einen Schild), Edelstahl hält ~900 °C aus (deshalb
+   baut SpaceX das Starship daraus), Keramikkacheln 1500 °C, ein ablativer Schild
+   verdampft kontrolliert und hält praktisch alles aus. Sie sind auf Leibniz'
+   Verhältnisse geprüft, nicht geraten – die Messwerte stehen im HSPchangelog. */
+const HEAT = {
+  sg:    1.74e-4,          // Sutton-Graves-Konstante
+  emis:  0.85*5.67e-8,     // σ·ε (Emissionsgrad einer heißen Metall-/Keramikhaut)
+  /* σε/C: Kehrwert der Flächen-Wärmekapazität der Außenhaut. 1,15e-11 entspricht
+     C ≈ 4,2 kJ/(m²·K), also gut 8 kg/m² Stahlblech – eine Rakete ist eine
+     Blechdose, kein Bratpfannenboden. Gemessen ergibt das ~40 s vom kalten Orbit
+     bis nahe an die Gleichgewichtstemperatur und ähnlich lange zum Abkühlen; das
+     ist genau das Reaktionsfenster, das [C] braucht. */
+  k:     1.15e-11,
+  bare:   550,             // nackte Leichtbaustruktur (Aluminium)
+  steel:  820,             // Starship-Edelstahl ohne Kacheln im Wind
+  tiles: 1500,             // Keramikkacheln (nur am Bauch!)
+  shield:2400,             // ablativer Hitzeschild
+  /* Schadensrate = Überschreitung/dmgK je Sekunde, der Zerfall also nach
+     `dmgK/Überschreitung` Sekunden: 100 °C zu heiß → 90 s, 300 °C → 30 s,
+     500 °C → 18 s. So bleibt ein knapper Fall lange genug sichtbar, um noch
+     [C] zu drücken, während ein Nase-voran-Eintritt aus dem Orbit sicher endet. */
+  dmgK:  9000,
+  /* Ab hier sprüht Abbrand (Funken) – rein optisch. 600 °C ist bewusst dieselbe
+     Schwelle, ab der die HUD-Zeile rot wird: Was das Auge im Bild sieht, soll zur
+     Zahl passen, die daneben steht. Ein geschützter Wiedereintritt (gemessen
+     636 °C in Bauchlage) glüht damit sichtbar – er soll ja beeindrucken. */
+  glow:   600,
+  warn:  [0.20, 0.50, 0.80]// Warnstufen des Strukturschadens
+};
 
 /* Verkleinerungsfaktor der Crew-Porträtleiste (s. #crewCam / drawCrew).
    0,62 ist die Grenze, ab der die Namen unter den Helmen (10 px) noch lesbar
@@ -2833,7 +2924,7 @@ const MISSIONS = [
    req:["modLab","modSolar"], check:s=>s.modsNew.includes("modFunk")},
   {id:"anomaly1",name:"Entdecker*in", desc:"Irgendwo da draußen verstecken sich seltsame Orte… Lande in der Nähe einer leuchtenden ANOMALIE und untersuche sie!", sci:40,
    req:["land"], check:s=>s.anomalies>=1},
-  {id:"rescue1", name:"Rettungsmission!", desc:"Hole gestrandete Crew aus dem Orbit zurück: Wähle das Wrack im Flug mit <b>[Z]</b> als Ziel (dann führt dich das rosa ✛ hin), flieg mit einem BEMANNTEN Schiff auf unter 40 m und 4 m/s heran – die Crew steigt selbst um – und lande sicher auf Leibniz. Danach gehen die 🆘 <b>Rettungsmissionen</b> auf: fünf Verschollene aus früheren Programmen, die noch da oben treiben.", sci:80,
+  {id:"rescue1", name:"Rettungsmission!", desc:"🆘 <b>Nele Brandt</b> aus der Vorgänger-AG treibt in einer <b>180-km-Kreisbahn</b> um Leibniz – 80 km über der »Großen Pause«, also genau das Rendezvous, das du beim Andocken schon geübt hast. Wähle das Wrack im Flug mit <b>[Z]</b> als Ziel (dann führt dich das rosa ✛ hin), flieg mit einem BEMANNTEN Schiff auf unter 40 m und 4 m/s heran – sie steigt selbst um – und lande sicher auf Leibniz. Zählt genauso: eigene Crew, die du im All zurücklassen musstest. Danach gehen die 🆘 <b>Rettungsmissionen</b> auf: fünf weitere Verschollene aus früheren Programmen.", sci:80,
    req:["dock1"], check:s=>s.rescueLanded},
   /* ---------- 🧳 Weltraumtourismus (kein 🧪, dafür Geld) ----------
      ⚠️ Freigeschaltet erst nach »Sichere Rückkehr«: Wer Gäste mitnimmt, muss
@@ -3036,10 +3127,14 @@ function migrateGame(){
     if(a && a.kind==="sat" && a.navsat===undefined)
       a.navsat = a.body==="LEIBNIZ" && a.alt>GEO_MIN && a.alt<GEO_MAX;
   if(!Array.isArray(Game.roverSamples)) Game.roverSamples = [];   // 🛻 Bodenproben
-  /* 🆘 Bestands-Saves, die `rescue1` schon erledigt haben, bekommen die fünf
-     Verschollenen jetzt nachträglich in ihre Orbits gelegt (idempotent, s.
-     spawnLostCrew). Wer noch keine Rettung geflogen ist, bekommt sie regulär
-     beim Abschluss von `rescue1` (checkMissions). */
+  /* 🆘 Bestands-Saves nachziehen (idempotent, s. spawnLostCrew): Wer `rescue1`
+     schon erledigt hat, bekommt die fünf Verschollenen in ihre Orbits gelegt –
+     und wer gerade DAVOR steht, das Ziel der Mission selbst.
+     ⚠️ Letzteres ist der eigentliche Grund für diese Zeile seit August 2026: Ein
+     laufender Spielstand, in dem »Rettungsmission!« offen ist, hatte bis dahin
+     nichts anzufliegen (Bug-Report Simon). Ohne die Nachrüstung hier müsste er
+     `dock1` noch einmal erfüllen – und das geht nicht, es steht ja schon in
+     `Game.done`. */
   if(!Array.isArray(Game.lostRescued)) Game.lostRescued = [];
   spawnLostCrew();
 }
@@ -3861,7 +3956,11 @@ function renderMissionControl(list){
         steig mit <b>[V]</b> aus und stell mit <b>[F]</b> die LMG-Flagge auf – sie bleibt für immer stehen.</p>`);
   /* --- 🆘 Rettungsmissionen (Nebenmissionen) ---
      Erst sichtbar, wenn die erste Rettung geflogen ist – vorher wäre es eine
-     Liste von Namen ohne Zusammenhang. */
+     Liste von Namen ohne Zusammenhang.
+     ⚠️ Der `first`-Eintrag ist das Ziel der MISSION »Rettungsmission!« und steht,
+     solange die noch offen ist, in der Missionsliste darüber – hier würde er
+     doppelt geführt. Sobald sie erledigt ist (und damit dieser Abschnitt
+     überhaupt aufgeht), gehört er dazu wie alle anderen. */
   if(rescueUnlocked()){
     sec("🆘 Rettungsmissionen");
     const openN = LOST_CREW.filter(l=>!lostRescued(l.id)).length;
@@ -10128,8 +10227,16 @@ const CFD = {
       const Teq = Math.pow(qdot/(0.85*5.67e-8), 0.25) - 273;          // Strahlungs-Gleichgewicht
       const m = Math.max(500, VAB.totalMass());
       const gLoad = drag/(m*G0);
-      const shielded = stack.some(id=>PARTS[id].type==="shield" || PARTS[id].type==="starship");
-      heat = {Rn, qdot, Teq, gLoad, shielded};
+      /* ⚠️ Was die Struktur AUSHÄLT, kommt seit August 2026 aus derselben Quelle
+         wie im Flug (`HEAT`) – vorher stand hier ein eigenes »shielded ja/nein«,
+         und der Windkanal versprach dem Starship damit pauschal Schutz, während
+         es im Flug nur mit dem BAUCH im Wind geschützt ist. Der Kanal zeigt eine
+         Referenzlage (Heck voran), kennt die Fluglage also nicht: Fürs Starship
+         gilt hier deshalb der Kachel-Wert, mit ausdrücklichem Hinweis darauf. */
+      const tiles = stack.some(id=>PARTS[id].type==="starship");
+      const shielded = stack.some(id=>PARTS[id].type==="shield");
+      const limit = shielded ? HEAT.shield : (tiles ? HEAT.tiles : HEAT.bare);
+      heat = {Rn, qdot, Teq, gLoad, shielded: shielded||tiles, tiles, limit};
     }
     // Didaktische Tipps aus der Zerlegung
     const tips = [];
@@ -10144,8 +10251,12 @@ const CFD = {
       if(!tips.length) tips.push("✅ Saubere Form! Bug "+Math.round(parts.nose/Cd*100)+" % · Heck "+Math.round(parts.base/Cd*100)+" % · Reibung "+Math.round(parts.fric/Cd*100)+" % des Widerstands.");
     } else {
       tips.push("ℹ️ Anströmung <b>Heck voran</b> (retrograde Bremslage wie in echt).");
-      if(heat.shielded) tips.push("🛡️ Hitzeschutz an Bord – die Staupunkt-Temperatur von "+Math.round(heat.Teq)+" °C hält der Schild aus.");
-      else tips.push("☠️ <b>KEIN Hitzeschutz!</b> "+Math.round(heat.Teq)+" °C am Staupunkt überlebt die Struktur nicht – Hitzeschild einplanen!");
+      if(heat.tiles && !stack.some(id=>PARTS[id].type==="shield"))
+        tips.push("🧱 Die <b>Hitzeschutz-Kacheln</b> halten bis ~"+HEAT.tiles+" °C – aber NUR am Bauch! "+
+          "Wer mit der Nase voran eintaucht, hat blanken Stahl im Wind (bis ~"+HEAT.steel+" °C). Also im Flug rechtzeitig <b>[C]</b>.");
+      else if(heat.shielded) tips.push("🛡️ Hitzeschutz an Bord – die Staupunkt-Temperatur von "+Math.round(heat.Teq)+" °C hält der Schild aus (bis ~"+HEAT.shield+" °C).");
+      else tips.push("☠️ <b>KEIN Hitzeschutz!</b> Leichtbaustruktur gibt ab ~"+HEAT.bare+" °C nach – "+
+        Math.round(heat.Teq)+" °C am Staupunkt überlebt sie nicht. Hitzeschild einplanen!");
       if(b < 0.35) tips.push("⚠️ Das führende Ende ist ziemlich SPITZ – kleiner Nasenradius = hoher Wärmestrom. Stumpf bremst besser und bleibt kühler!");
     }
     return {segs, rmax, A, Aext, L, Cd, parts, cond, rho, q, drag, mach, Re, heat, tips, b};
@@ -10595,7 +10706,15 @@ const CFD = {
       html += row("Wärmestrom", (a.heat.qdot/1e4).toFixed(1)+" W/cm²");
       html += row("Staupunkt-Temp.", Math.round(a.heat.Teq)+" °C");
       html += row("Brems-g", a.heat.gLoad.toFixed(1)+" g");
-      html += row("Hitzeschutz", a.heat.shielded ? "✅ ja" : "☠️ FEHLT");
+      /* Die Materialgrenze DAZUSCHREIBEN – »658 °C« allein sagt niemandem, ob das
+         viel ist. ⚠️ Aber BEWUSST ohne ✅/☠️-Urteil: Der Kanal rechnet eine feste
+         Referenzlage (2300 m/s in 40 km, Heck voran), der echte Flug taucht tiefer
+         ein und liegt anders im Wind. Gemessen kommt dieselbe ungeschützte Kapsel
+         im Kanal auf 548 °C und im Flug auf 821 °C – ein Häkchen an der
+         Referenzzahl hätte also »hält« behauptet, wo der Flug zerfällt. Das
+         Urteil steht im Tipp darunter, und das hängt an den BAUTEILEN. */
+      html += row("Struktur hält bis", Math.round(a.heat.limit)+" °C");
+      html += row("Hitzeschutz", a.heat.shielded ? (a.heat.tiles ? "🧱 Kacheln (nur Bauch!)" : "✅ Schild") : "☠️ FEHLT");
     }
     html += `<div style="border-top:1px solid var(--blue-dark);margin:6px 0 4px"></div><b style="color:var(--orange)">🧮 Cd-Zerlegung</b>`;
     for(const [k,name] of [["nose","Bug"],["steps","Stufen"],["base","Heck"],["fric","Reibung"],["fins","Flossen"],["boost","Booster"]]){
@@ -14847,7 +14966,8 @@ const Flight = {
       }
     }
     this.sas = "off"; this._cd = 0; this.expCount = 0; this._wasSpace = undefined;
-    this.heatDmg = 0; this._heatMsgT = undefined;
+    this.heatDmg = 0; this._heatMsgT = undefined; this._heatWarn = 0;
+    this.heat = null; this.burnT = undefined; this._ablT = 0;
     this.shake = 0; this._shakeWant = 0; this._shakeT = 0; this._shakeT0 = undefined;
     this.paused = false;
     /* Fotomodus (s. togglePhoto) darf einen neuen Flug nie eingefroren starten.
@@ -16221,28 +16341,75 @@ const Flight = {
     if(alt < 40000) return Math.max(-60, 15 - alt/1000*6.5);   // −6,5 °C pro km
     return -60 - (alt-40000)/(LEIBNIZ.atmoH-40000)*210;        // Übergang ins All
   },
-  /* Schiffstemperatur: nähert sich träge dem Zielwert –
-     Atmosphäre: Staupunkt-Temperatur (T + v²/2·cp, echte Physik!),
-     Vakuum: Strahlungsgleichgewicht je nach Sonnenabstand */
+  /* ---------- Was steht gerade im Fahrtwind? (Grundlage der ganzen Hitze) -------
+     Liefert den effektiven NASENRADIUS und die Grenztemperatur des Materials, das
+     der Anströmung zugewandt ist. ⚠️⚠️ Beides hängt an der ORIENTIERUNG, und
+     genau das ist die Physik hinter der Bauchlage: Ein quer angeströmter Rumpf ist
+     stumpf (die Stoßfront steht weit vor ihm, die Hitze bleibt in der Luft), ein
+     längs angeströmter ist spitz (die Stoßfront klebt an der Nase). Deshalb
+     braucht es hier KEINEN Sonderfall »Bellyflop-Autopilot läuft« mehr – wer sein
+     Schiff von Hand richtig hinlegt, ist genauso geschützt (Wunsch Simon). */
+  heatState(wDir){
+    const stack = (this.v && this.v.stack) || [];
+    let rmax = 4;
+    for(const id of stack) rmax = Math.max(rmax, (PARTS[id].w||0)/2);
+    const nose = V3(0,1,0).applyQuaternion(this.q);
+    // 1 = längs angeströmt (Nase oder Heck voran), 0 = quer
+    const along = Math.abs(nose.dot(wDir));
+    /* Stumpfheit aus der Anströmung: quer liegend zählt der halbe Rumpf als
+       Nasenradius, längs nur die schlanke Spitze. Ein ablativer Schild ist eine
+       flache Schale und damit noch stumpfer als der Rumpf – das ist der Grund für
+       die Form jeder echten Kapsel. */
+    const hasShield = stack.some(id=>PARTS[id].type==="shield");
+    const Rn = Math.max(0.4, rmax*(0.25 + 1.25*(1-along*along))*(hasShield?1.8:1));
+    let limit = HEAT.bare, kind = "bare";
+    if(hasShield){ limit = HEAT.shield; kind = "shield"; }
+    else if(stack.some(id=>PARTS[id].type==="starship")){
+      /* Kacheln sitzen NUR am Bauch (+Z körperfest) – wie in echt. Der Schutz
+         wächst also stetig damit, wie weit der Bauch der Anströmung zugewandt
+         ist; liegt das Schiff auf dem Rücken, ist blanker Edelstahl im Wind. */
+      const belly = V3(0,0,1).applyQuaternion(this.q).dot(wDir);
+      const f = THREE.MathUtils.smoothstep(belly, -0.05, 0.35);
+      limit = HEAT.steel + (HEAT.tiles-HEAT.steel)*f;
+      kind = f > 0.6 ? "tiles" : (f > 0.15 ? "tilesPart" : "steel");
+    }
+    return {Rn, limit, kind};
+  },
+  /* Schiffstemperatur = Temperatur der AUSSENHAUT, und zwar die Zahl, an der auch
+     der Strukturschaden hängt (s. Konstanten-Block HEAT).
+     Atmosphäre: Sutton-Graves-Heizrate → Strahlungsgleichgewicht → träge Haut,
+     Vakuum: Schwarzkörper-Gleichgewicht je nach Sonnenabstand. */
   updateTemps(dt){
     const alt = leibnizAlt(this.pos, this.t);
-    let target, k;
+    this.shipTemp = this.shipTemp ?? 15;
     if(alt < LEIBNIZ.atmoH){
-      const v = this.vel.distanceTo(bodyVel(LEIBNIZ, this.t));
+      const airVel = this.vel.clone().sub(bodyVel(LEIBNIZ, this.t));
+      const v = airVel.length();
       const rho = LEIBNIZ.rho0*Math.exp(-Math.max(0,alt)/LEIBNIZ.scaleH);
-      // Staupunkt-Temperatur (T + v²/2·cp), gewichtet mit der Luftdichte –
-      // ganz oben in der Restatmosphäre heizt fast nichts mehr
-      const w = Math.min(1, rho/2e-3);
-      target = this.ambTemp() + v*v/2050*w;                    // cp Luft ≈ 1005 J/(kg·K)
-      k = 0.03 + rho*2;   // dünne Luft heizt/kühlt langsam
+      const st = this.heatState(v > 1 ? airVel.clone().normalize() : V3(0,1,0));
+      // Sutton-Graves: Heizrate am Staupunkt [W/m²] – dieselbe Formel wie im Windkanal
+      const qdot = HEAT.sg*Math.sqrt(rho/st.Rn)*v*v*v;
+      // Strahlungsgleichgewicht der Haut; nie kühler als die Umgebungsluft
+      const Teq = Math.max(this.ambTemp(), Math.pow(qdot/HEAT.emis, 0.25) - 273);
+      /* ⚠️ Die Haut folgt mit ECHTER Wärmebilanz (dT/dt = (σε/C)(T_eq⁴ − T⁴)) und
+         nicht mit einem festen Faktor: Nur so heizt sie oben langsam auf, kühlt
+         nach dem Hinlegen wieder ab – und die T⁴-Rückkopplung sorgt von selbst
+         dafür, dass das Abkühlen bei Rotglut schnell und knapp über Umgebungs-
+         temperatur langsam geht. Der Schritt wird auf das Gleichgewicht geklemmt,
+         sonst schwingt er bei großem dt (Zeitraffer!) darüber hinaus. */
+      const Tk = this.shipTemp+273, Tq = Teq+273;
+      let dT = HEAT.k*(Tq*Tq*Tq*Tq - Tk*Tk*Tk*Tk)*dt;
+      const gap = Teq - this.shipTemp;
+      if(Math.abs(dT) > Math.abs(gap)) dT = gap;
+      this.shipTemp += dT;
+      this.heat = {qdot, Teq, limit:st.limit, kind:st.kind, Rn:st.Rn};
     } else {
       // Schwarzkörper-Gleichgewicht: bei Leibniz' Sonnenabstand ≈ +5 °C
       const dRef = bodyPos(LEIBNIZ, this.t).length();
-      target = 278*Math.sqrt(dRef/Math.max(1, this.pos.length())) - 273;
-      k = 0.03;
+      const target = 278*Math.sqrt(dRef/Math.max(1, this.pos.length())) - 273;
+      this.shipTemp += (target - this.shipTemp)*Math.min(1, 0.03*dt);
+      this.heat = null;
     }
-    this.shipTemp = this.shipTemp ?? 15;
-    this.shipTemp += (target - this.shipTemp)*Math.min(1, k*dt);
   },
   /* ---------- Bellyflop (Starship, [C]): Bauchlage → Flip → Landing Burn ----------
      Aktivierung unter ~200 m Höhe reicht für den Flip nicht mehr → Crash. */
@@ -17425,12 +17592,30 @@ const Flight = {
     const i = this.target ? list.findIndex(x=>x.name===this.target.name) : -1;
     this.target = (i+1 < list.length) ? list[i+1] : null;
     if(!this.target){
-      // Am Ende der Liste: Wer keinen Bordcomputer dabei hat, soll wenigstens
-      // ERFAHREN, dass es Planeten-Ziele gibt und woran es hängt.
-      this.showMsg("🎯 Ziel abgewählt – freier Flug."+
-        (!this.landed && !this.hasNavComp()
-          ? " (Für Planeten & Monde als Ziel fehlt der 🖥 Bordcomputer »Rechenknecht« im Stack!)" : ""),
-        this.hasNavComp()||this.landed ? 2 : 5);
+      /* Am Ende der Liste: Wer etwas VERMISST, soll erfahren, woran es hängt –
+         sonst klickt man ratlos durch. Zwei Fälle:
+         ⚠️ (a) Kein Bordcomputer ⇒ keine Planeten-Ziele.
+         ⚠️⚠️ (b) Eine Rettungsmission läuft, aber es steht kein Wrack in der
+         Liste. Das kann zwei Gründe haben (beide gemeldet): Das Wrack umkreist
+         einen ANDEREN Körper als wir gerade (dann wird es bewusst nicht
+         angeboten), oder es gibt schlicht keins. Ohne diesen Hinweis sucht man
+         auf der Rampe und im Orbit gleichermaßen vergeblich. */
+      const rescueOpen = !Game.sandbox &&
+        ((Game.activeMissions||[]).includes("rescue1") || rescueUnlocked());
+      const wrecks = (Game.assets||[]).filter(d=>d.kind==="wreck" && d.crew && d.crew.length);
+      let extra = "";
+      if(!this.landed && !this.hasNavComp())
+        extra = " (Für Planeten & Monde als Ziel fehlt der 🖥 Bordcomputer »Rechenknecht« im Stack!)";
+      else if(rescueOpen && !list.some(x=>x.kind==="wreck")){
+        const here = bodyKey(this.landed ? LEIBNIZ : this.body());
+        const anders = wrecks.filter(d=>d.body!==here);
+        extra = anders.length
+          ? " 🆘 Das gesuchte Wrack umkreist "+((BODY_BY_NAME()[anders[0].body]||LEIBNIZ).name)+
+            " – von hier aus ist es kein Ziel. Erst dorthin fliegen!"
+          : " 🆘 Zu retten gibt es gerade niemanden – ein Rettungsfall entsteht, sobald "+
+            "irgendwo Crew ohne Rückflug-Δv im All steht (siehe Missionszentrale).";
+      }
+      this.showMsg("🎯 Ziel abgewählt – freier Flug."+extra, extra ? 6 : 2);
       return;
     }
     if(this.target.kind==="body"){
@@ -19075,6 +19260,200 @@ const Flight = {
     this.setRcsHiss(0);
     this.setRaptor(0);
   },
+  /* ---------- 🔥 Verglühen: das Schiff BRICHT AUSEINANDER (August 2026) ----------
+     Bis hierher war das Verglühen ein `explode()` – eine Funkenwolke, und weg war
+     das Schiff. »Die Vehikel verpuffen einfach« (Bug-Report Simon), und mehr
+     Realismus war ausdrücklich der Wunsch. In Wirklichkeit zerfällt ein
+     Wiedereintrittskörper: Die Struktur gibt an einer Stelle nach, der Rumpf
+     knickt, die Stücke trennen sich, taumeln – und weil jedes Stück für sich
+     leichter und stumpfer ist, bremst es härter und bleibt als leuchtender
+     Schweif zurück. Genau das macht diese Routine:
+     1. Der Stapel reißt an den BAUTEILFUGEN auseinander (echte Teilstapel aus
+        `buildRocketGroup` – man erkennt seinen Tank wieder),
+     2. dazu kleine, weißglühende Bruchstücke,
+     3. alles glüht ab, taumelt, zieht Funken und zerplatzt gestaffelt.
+     ⚠️⚠️ Die Materialien werden GEKLONT, bevor sie zum Glühen gebracht werden.
+     `buildRocketGroup` verteilt die gemeinsamen `MAT.*`-Singletons, die auch in
+     Halle, Rampe und Station hängen – wer sie hier mutiert, lässt die halbe
+     Montagehalle rotglühen. (Dieselbe Falle wie bei den Teile-Icons.) */
+  burnUp(kind){
+    this.crashed = true;
+    this.warpI = 0;
+    this.setRumble(0); this.setRcsHiss(0); this.setRaptor(0);
+    const stack = (this.v && this.v.stack) || [];
+    const H = this.height(), t0 = this.t;
+    const dir  = V3(0,1,0).applyQuaternion(this.q);      // Nase
+    const sideA = V3(1,0,0).applyQuaternion(this.q);
+    const sideB = V3(0,0,1).applyQuaternion(this.q);
+    const rnd = (a,b)=>a+Math.random()*(b-a);
+    /* Glühen: eigenes Material je Mesh, damit die Farbe über die Zeit von
+       weißglühend nach dunkelrot laufen kann. `emissive` gibt es nur an
+       MeshStandardMaterial – Fenster & Leuchtflächen (Basic) bleiben, wie sie sind. */
+    const glow = grp=>{
+      const mats = [];
+      grp.traverse(o=>{
+        if(!o.material || Array.isArray(o.material)) return;
+        if(o.name==="flame"||o.name==="bflame") { o.visible = false; return; }
+        o.material = o.material.clone();
+        if(o.material.emissive){ o.material.emissive = new THREE.Color(0xffbb55); mats.push(o.material); }
+      });
+      return mats;
+    };
+    const pieces = [];
+    // 1) Bruchstellen an den Bauteilfugen – 2 bis 3 Stücke, je nach Stapellänge
+    const solid = stack.map((id,i)=>i).filter(i=>!isRadial(stack[i]));
+    if(solid.length >= 2){
+      const yBot = stackYBot(stack);
+      const nP = Math.min(3, Math.max(2, Math.floor(solid.length/2)));
+      const cut = [0];
+      for(let k=1;k<nP;k++) cut.push(solid[Math.round(k*solid.length/nP)]);
+      cut.push(stack.length);
+      for(let k=0;k<cut.length-1;k++){
+        const a = cut[k], b = cut[k+1];
+        if(b<=a || !stack.slice(a,b).some(id=>!isRadial(id))) continue;
+        const mesh = buildRocketGroup(stack.slice(a,b), false);
+        this.world.add(mesh);
+        pieces.push({mesh, mats: glow(mesh),
+          off: (yBot[b-1]||0) - H/2,             // Unterkante des Stücks am Schiff
+          size: stackHeight(stack.slice(a,b))});
+      }
+    } else {
+      /* ⚠️⚠️ EIN einziges Bauteil lässt sich nicht an einer Fuge aufteilen – und
+         das ist ausgerechnet der häufigste Fall: Ein Starship fliegt allein
+         zurück. Gemessen entstanden dann NUR die neun kleinen Fetzen, und der
+         »Zerfall« sah aus wie das alte Verpuffen mit Funken. Also bricht hier der
+         RUMPF selbst: drei geborstene Rohrsektionen im Durchmesser des Schiffs,
+         offen (`DoubleSide`), sodass man in die Bruchstelle hineinsieht. */
+      const r = Math.max(2, (PARTS[stack[0]] ? PARTS[stack[0]].w : 8)/2);
+      const nSeg = 3;
+      for(let k=0;k<nSeg;k++){
+        const hSeg = H/nSeg*rnd(0.7,1.0);
+        const mesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(r*rnd(0.82,1), r*rnd(0.82,1), hSeg, 14, 1, true),
+          /* ⚠️ Grundfarbe dunkel halten: Sie MULTIPLIZIERT nicht, sie addiert sich
+             zum `emissive` – mit hellem Blech (0xb9c2cc) war das Bruchstück im
+             Bild schlicht weiß und sah nach Papier aus, nicht nach glühendem
+             Stahl. Das Leuchten soll aus dem emissive kommen. */
+          new THREE.MeshStandardMaterial({color:0x5c6167, metalness:0.35, roughness:0.55,
+            emissive:new THREE.Color(0xffbb55), side:THREE.DoubleSide}));
+        this.world.add(mesh);
+        pieces.push({mesh, mats:[mesh.material], size:hSeg,
+          off: (k+0.5)/nSeg*H - H/2});
+      }
+    }
+    // 2) Kleine Bruchstücke – Blech, das sich losreißt. Reines Basic-Material:
+    //    ein glühender Fetzen braucht keine Beleuchtung, er leuchtet selbst.
+    const nSmall = 9;
+    for(let i=0;i<nSmall;i++){
+      const s = rnd(0.6, 2.2)*Math.max(1, H/26);
+      const m = new THREE.Mesh(
+        i%3 ? new THREE.BoxGeometry(s, s*rnd(0.6,2.4), s*rnd(0.3,1))
+            : new THREE.CylinderGeometry(s*0.5, s*0.5, s*rnd(1,2.6), 6, 1, true),
+        new THREE.MeshBasicMaterial({color:0xffd9a0}));
+      this.world.add(m);
+      pieces.push({mesh:m, mats:[m.material], basic:true, off: rnd(-H/2, H/2), size:s});
+    }
+    // 3) Alle in Bewegung setzen: auseinander driften, taumeln, gestaffelt zerfallen
+    for(const p of pieces){
+      const spread = p.basic ? rnd(4,16) : rnd(2,6);
+      p.vel = this.vel.clone()
+        .addScaledVector(dir,   p.off/Math.max(1,H)*rnd(2,9))
+        .addScaledVector(sideA, rnd(-spread,spread))
+        .addScaledVector(sideB, rnd(-spread,spread));
+      this.debris.push({
+        pos: this.pos.clone().addScaledVector(dir, p.off),
+        vel: p.vel, q: this.q.clone(),
+        spin: V3(rnd(-2,2), rnd(-2,2), rnd(-2,2)),
+        mesh: p.mesh, tEnd: this.t + 1e9,
+        /* `kA` = cdA/m: ein loser Fetzen hat viel Fläche und wenig Masse, bremst
+           also härter als das ganze Schiff (dessen kA ≈ 2,7e-4) – deshalb zieht
+           sich die Wolke zu einem Schweif, statt als Klumpen zu fallen.
+           ⚠️⚠️ Die Werte sind GEMESSEN, nicht geschätzt: Der erste Wurf stand bei
+           0,010…0,030 (also dem 40- bis 110-fachen des Schiffs). Das ist für ein
+           Blechstück zwar nicht abwegig, im Bild aber unbrauchbar – bei 23 km und
+           2 070 m/s sind das über 200 g Bremsverzögerung, die Stücke standen quasi
+           sofort still und lagen nach 1,4 s bereits **273 m** auseinander. Mit dem
+           2- bis 3-fachen des Schiffswerts zieht die Wolke über einige Sekunden auf
+           gut 150 m auf – lange genug, um sie anzuschauen. */
+        burn: {mats: p.mats, basic: p.basic,
+               kA: p.basic ? rnd(5e-4, 9e-4) : rnd(3e-4, 5e-4),
+               tOut: t0 + (p.basic ? rnd(2,6) : rnd(4.5,10)),
+               nextFx: 0}
+      });
+    }
+    this.burnT = t0;
+    this.showMsg("💥🔥 AUSEINANDERGEBROCHEN! "+(
+      kind==="steel"||kind==="tilesPart"
+        ? "Die Kacheln lagen nicht im Wind – der blanke Stahl hat es nicht ausgehalten. Nächstes Mal früher [C] Bauchlage."
+        : kind==="tiles"||kind==="shield"
+          ? "Selbst der Hitzeschutz war überfordert – flacher eintreten (höhere Periapsis) oder vorher abbremsen."
+          : "Ohne Hitzeschild hält keine Struktur einen Wiedereintritt aus – ein »Hitzeschild« unter die Kapsel!")+
+      (this.crew&&this.crew.length?" Die Crew rettet sich per Schleudersitz! 🪂":""), 99);
+  },
+  /* Nachlauf des Zerfalls: die Trümmer fliegen WEITER (das Schiff selbst ist weg).
+     ⚠️ Ohne diesen eigenen Schritt wäre davon nichts zu sehen – `step()` kehrt bei
+     `crashed` sofort zurück. ⚠️ Und die Kamera muss mit: `world` wird pro Frame um
+     −`Flight.pos` verschoben, ein eingefrorener Ursprung ließe die mit 2,4 km/s
+     weiterfliegende Wolke also in einem Wimpernschlag aus dem Bild rasen. Deshalb
+     zieht `this.pos` dem Schwerpunkt der Trümmer nach. */
+  stepBurnUp(dt){
+    this.t += dt;
+    const burning = this.debris.filter(d=>d.burn);
+    if(!burning.length){ this.burnT = undefined; return; }
+    const lp = bodyPos(LEIBNIZ, this.t), lv = bodyVel(LEIBNIZ, this.t);
+    const alt = this.pos.distanceTo(lp) - LEIBNIZ.R;
+    const rho = alt < LEIBNIZ.atmoH ? LEIBNIZ.rho0*Math.exp(-Math.max(0,alt)/LEIBNIZ.scaleH) : 0;
+    const mid = V3(0,0,0);
+    for(const d of this.debris){
+      const a = this.accel(d.pos, this.t);
+      if(d.burn && rho > 0){
+        const av = d.vel.clone().sub(lv), vv = av.length();
+        if(vv > 1) a.addScaledVector(av, -Math.min(0.5*rho*vv*d.burn.kA, 0.5/dt));
+      }
+      d.vel.addScaledVector(a, dt);
+      d.pos.addScaledVector(d.vel, dt);
+      if(d.burn) mid.add(d.pos);
+    }
+    mid.divideScalar(burning.length);
+    this.pos.copy(mid);
+    /* ⚠️ Die Kamera muss AUFZIEHEN, sonst ist der ganze Zerfall nach zwei
+       Sekunden aus dem Bild: Im Flug steht sie rund 2,2 Schiffslängen entfernt
+       (beim Starship ~115 m), die Bruchstücke driften aber mit bis zu 26 m/s
+       auseinander. Gemessen war nach 3 s nur noch leerer Himmel zu sehen.
+       Also die Wolke einrahmen – wie die Booster-Cam beim Landing Burn – und
+       dabei NUR nach außen gehen, damit ein von Hand herausgezoomter Blick
+       nicht bekämpft wird. */
+    let far = 0;
+    for(const d of burning) far = Math.max(far, d.pos.distanceTo(mid));
+    this.camDist = Math.min(2600, Math.max(this.camDist, far*2.2 + this.height()*1.4));
+    // Funkenschweif + Abglühen von weiß über orange nach dunkelrot
+    for(const d of burning){
+      const f = THREE.MathUtils.clamp((d.burn.tOut - this.t)/4, 0, 1);   // 1 = frisch
+      /* Abglühen wie echtes Metall: hellorange → rotglühend → dunkelrot. Der
+         erste Wurf startete bei (1|0,85|0,50) und war damit praktisch weiß –
+         weißglühender Stahl gibt es, sieht im Bild aber nach Papierschnipsel aus. */
+      const col = new THREE.Color().setRGB(1, 0.22+0.50*f, 0.03+0.35*f*f);
+      for(const m of d.burn.mats){ if(m.emissive) m.emissive.copy(col); else m.color.copy(col); }
+      if(this.t > d.burn.nextFx){
+        d.burn.nextFx = this.t + 0.09;
+        const jitter = ()=> (Math.random()-0.5)*14;
+        this.spawnParticle(d.pos.clone(),
+          d.vel.clone().add(V3(jitter(), jitter(), jitter())),
+          0.7+Math.random()*1.3, 2.5+Math.random()*5,
+          Math.random()<0.65 ? 0xffc45a : 0xff6a20, 2.4);
+      }
+    }
+    // Gestaffelt zerplatzen die Stücke in eine Funkenwolke
+    this.debris = this.debris.filter(d=>{
+      if(!d.burn || this.t < d.burn.tOut) return true;
+      for(let i=0;i<7;i++)
+        this.spawnParticle(d.pos.clone(),
+          d.vel.clone().add(V3((Math.random()-0.5)*40,(Math.random()-0.5)*40,(Math.random()-0.5)*40)),
+          0.6+Math.random()*0.9, 3+Math.random()*5, 0xffb050, 2.2);
+      this.world.remove(d.mesh);
+      return false;
+    });
+  },
   jettisonFairing(){
     if(!this.v || !this.v.fairingIntact || this.crashed || this.ended) return;
     // Zwei Halbschalen fliegen seitlich weg – wie bei echten Fairings
@@ -19786,7 +20165,10 @@ const Flight = {
     return a;
   },
   step(dt){
-    if(this.crashed||this.ended) return;
+    /* ⚠️ Ein VERGLÜHENDES Schiff ist zwar `crashed`, seine Trümmer fliegen aber
+       noch – s. burnUp(). Ohne diesen Zweig stünde die Wolke im ersten Frame
+       still und der ganze Zerfall wäre unsichtbar. */
+    if(this.crashed||this.ended){ if(this.burnT!==undefined) this.stepBurnUp(dt); return; }
     // Angedockt: Schiff folgt der Station exakt auf ihren Schienen (warpfest & stabil)
     if(this.docked){
       this.t += dt;
@@ -20133,75 +20515,53 @@ const Flight = {
           }
         }
       }
-      // --- Wiedereintrittshitze: beim schnellen Sinkflug ohne Hitzeschild tödlich ---
-      // Ab ~1600 m/s abwärts in der Atmosphäre reicht schon DÜNNE Luft: Wer aus
-      // dem Orbit (>2200 m/s) ohne Schild kommt, verglüht IMMER – auch bei
-      // flachen "Aerobraking-Tricks" durch die Hochatmosphäre.
+      // --- Wiedereintrittshitze: die Außenhaut glüht, die Struktur gibt nach ---
+      // Modell und Kalibrierung stehen im Konstanten-Block HEAT; gerechnet wird in
+      // updateTemps(), hier steht nur noch, was der Schaden daraus macht.
       const relPos = this.pos.clone().sub(bodyPos(LEIBNIZ,this.t));
       const descending = airVel.dot(relPos) < 0;
-      const heat = rho*v*v*v;
-      /* ⚠️⚠️ KEINE harte Schwelle mehr auf die Heizrate – die war ausrechenbar
-         und damit ein Schlupfloch: Die Bremsfläche `cdA` ist FEST (4), also
-         entscheidet allein die MASSE, wie hoch ein Schiff abbremst. Ein leichtes
-         Schiff verliert seine Bahngeschwindigkeit so weit oben, dass `rho·v³`
-         die alten 1,5e7 NIE erreicht – gemessen an einer 0,9-t-Kapsel aus einem
-         500-km-Orbit: Spitzenwert 1,3e7 (und da war v schon unter 1600), also
-         heatDmg **0,00** und eine heile Landung ohne jeden Hitzeschild
-         (Bug-Report Simon). Schwerere Schiffe tauchen tiefer ein, reißen die
-         Schwelle und sterben – ausgerechnet die Anfänger-Sonde kam durch.
-         Jetzt wächst der Schaden STETIG mit der Heizrate (`sev`), es gibt also
-         keine Kante mehr, unter der man hindurchtauchen kann. Die didaktische
-         Grenze bleibt exakt, wo sie war: unter 1600 m/s (suborbitale Hüpfer)
-         passiert weiterhin GAR NICHTS. */
-      const sev = Math.min(1, heat/1.5e7);
-      if(!this.landed && descending && v>1600 && heat>2e5){
-        let shielded = this.v.stack.some(id=>PARTS[id].type==="shield");
-        const isStarship = this.v.stack.some(id=>PARTS[id].type==="starship");
-        let tilesWrong = false;
-        if(!shielded && isStarship){
-          /* Starship: Kacheln sitzen NUR am Bauch (+Z körperfest) – sie schützen
-             ausschließlich BAUCH VORAN in den Wind (Bellyflop [C]), wie in echt!
-             ⚠️⚠️ Der Punkt-Test allein reicht dafür NICHT mehr, seit der Schaden
-             schon in dünner Luft (~57 km) beginnt: In der Bauchlage zeigt der
-             Bauch nach UNTEN (`updateBelly` legt die Nase waagerecht), beim
-             flachen Wiedereintritt kommt der Wind aber noch fast von VORN –
-             gemessen Bauch·Wind = 0,10 auf der ganzen Strecke von 74 bis 50 km.
-             Erst im steilen Endfall steigt der Wert über 0,5. Vorher fiel das
-             nicht auf, weil unterhalb von ~33 km ohnehin schon senkrecht
-             gefallen wurde. Ohne diesen Zweig verglüht ein KORREKT geflogenes
-             Starship in Bauchlage bei 48 km. Also zählt auch die vom Autopiloten
-             gehaltene Bauchlage – solange der Bauch überhaupt auf der Windseite
-             liegt (`> 0`), sonst wäre ein auf dem Rücken liegendes Schiff
-             ebenfalls geschützt. */
-          const bellyDir = V3(0,0,1).applyQuaternion(this.q);
-          const wind = bellyDir.dot(airVel.clone().normalize());
-          shielded = wind > 0.5 ||
-                     (this.belly && this.belly.state==="flop" && wind > 0);
-          tilesWrong = !shielded;
-        }
-        // Gemeldet wird erst, wenn es wirklich glüht (alte Schwelle) – sonst
-        // stünde die Warnung schon in hauchdünner Luft minutenlang im Bild.
-        if(heat>1.5e7 && (this._heatMsgT===undefined || this.t-this._heatMsgT>4)){
+      /* ⚠️⚠️ ES ENTSCHEIDET DIE HAUTTEMPERATUR, NICHT DIE HEIZRATE. Vorher stand
+         hier eine eigene Rechnung aus `rho·v³` mit einem Grundschaden, der schon
+         bei hauchdünner Luft lief: gemessen begann er in **63 km Höhe bei −131 °C
+         Hauttemperatur** und tötete das Starship bei 47 km – da zeigte das HUD
+         **23 °C** an, es gab kein Plasma (das kommt ab 600 °C) und die Warnung
+         hing an einer Schwelle, die auf dieser Bahn nie erreicht wurde. Für den
+         Spieler verpuffte das Schiff also grundlos (Bug-Report Simon).
+         Jetzt schmilzt, was zu heiß wird – und nur das. Damit ist die HUD-Zeile
+         »Temp. Schiff« die ehrliche Vorwarnung, das Plasma erscheint zur
+         richtigen Zeit, und wer sich rechtzeitig hinlegt, kühlt wieder ab. */
+      if(!this.landed && this.heat){
+        const T = this.shipTemp, lim = this.heat.limit;
+        const st = this.heat.kind;
+        if(descending && T > lim*0.72 &&
+           (this._heatMsgT===undefined || this.t-this._heatMsgT>7)){
           this._heatMsgT = this.t;
-          this.showMsg(shielded
-            ? "🔥 Wiedereintritt – der Hitzeschild glüht!"
-            : tilesWrong
-              ? "⚠️🔥 KACHELN ZEIGEN NICHT IN DEN WIND – sofort [C] Bauchlage, sonst verglüht das Starship!"
-              : "⚠️🔥 KEIN HITZESCHILD – die Struktur verglüht!", 3);
+          this.showMsg(
+            st==="shield" ? "🔥 Wiedereintritt – der Hitzeschild glüht! (Das ist sein Job.)"
+            : st==="tiles" ? "🔥 Wiedereintritt – die Kacheln glühen! Bauch schön im Wind halten."
+            : T > lim
+              ? (st==="steel"||st==="tilesPart"
+                 ? "🚨🔥 ZU HEISS! Die Kacheln liegen nicht im Wind – sofort [C] Bauchlage!"
+                 : "🚨🔥 ZU HEISS! Ohne Hitzeschild hält die Struktur das nicht lange aus.")
+              : "⚠️🔥 Die Außenhaut glüht – "+Math.round(T)+" °C.", 4);
         }
-        if(!shielded){
-          // Grundschaden + Heizraten-Anteil: selbst dünnste Luft grillt auf Dauer.
-          // `sev` (0…1) macht daraus einen weichen Übergang statt einer Kante.
-          this.heatDmg = (this.heatDmg||0) + (0.12*sev + heat/5e8)*dt;
-          if(this.heatDmg>=1 && !this.crashed){
-            this.crashed = true;
-            this.warpI = 0;
-            this.explode();
-            this.showMsg((tilesWrong
-              ? "💥 Starship verglüht – die Kacheln zeigten nicht in den Wind! Nächstes Mal rechtzeitig [C] Bauchlage."
-              : "💥 Beim Wiedereintritt verglüht! Nächstes Mal einen Hitzeschild einbauen.")+
-              (this.crew&&this.crew.length?" Die Crew rettet sich per Schleudersitz! 🪂":""), 99);
+        if(T > lim){
+          /* Schaden ∝ Überschreitung: 100 °C zu heiß = 1,1 %/s (90 s bis zum
+             Zerfall), 500 °C zu heiß = 5,6 %/s (18 s). So bleibt beim knappen
+             Fall Zeit zum Reagieren, während ein Nase-voran-Eintritt aus dem
+             Orbit sicher tödlich endet. */
+          this.heatDmg = (this.heatDmg||0) + (T-lim)/HEAT.dmgK*dt;
+          for(let i=0;i<HEAT.warn.length;i++){
+            if(this.heatDmg >= HEAT.warn[i] && (this._heatWarn||0) <= i){
+              this._heatWarn = i+1;
+              this.showMsg([
+                "🔥 Die Außenhaut brennt ab – Strukturschaden "+Math.round(this.heatDmg*100)+" %!",
+                "🚨 STRUKTUR GIBT NACH ("+Math.round(this.heatDmg*100)+" %)! Kühler werden: flacher fliegen, quer legen, bremsen!",
+                "🚨🚨 LETZTE WARNUNG – "+Math.round(this.heatDmg*100)+" % zerstört, das Schiff bricht gleich auseinander!"
+              ][i], 5);
+            }
           }
+          if(this.heatDmg>=1 && !this.crashed) this.burnUp(st);
         }
       }
       // Passive aerodynamische Stabilisierung: am Schirm hängt die Kapsel
@@ -20540,19 +20900,32 @@ const Flight = {
       const am = MISSIONS.find(m=>m.id===id);
       if(!am || Game.done.includes(am.id) || !am.check(state)) continue;
       Game.done.push(am.id);
-      /* 🆘 Mit der ersten Rettung gehen die Nebenmissionen auf: Ab jetzt treiben
-         fünf Verschollene in Leibniz-Orbits (s. LOST_CREW). Sie werden HIER
-         angelegt, damit sie sofort in der Karte und unter [Z] auftauchen –
-         nicht erst beim nächsten Flug. */
-      if(am.id==="rescue1"){
+      /* 🆘 Wracks der Verschollenen anlegen. HIER, damit sie sofort in der Karte
+         und unter [Z] auftauchen und nicht erst beim nächsten Flug.
+         ⚠️⚠️ Bei ZWEI Missionen: `rescue1` öffnet die fünf Nebenmissionen – und
+         **`dock1` legt das ZIEL von rescue1 selbst an** (`first` in LOST_CREW),
+         denn genau damit wird die Mission verfügbar. Ohne das ließ sie sich
+         annehmen, ohne dass es irgendwo ein Wrack zum Anfliegen gab: »ich kann
+         kein Wrack per Z anwählen, weder von der Startrampe noch vom Orbit«
+         (Bug-Report Simon). `spawnLostCrew` ist idempotent, der Aufruf darf also
+         gefahrlos an beiden Missionen hängen. */
+      if(am.id==="rescue1" || am.id==="dock1"){
         spawnLostCrew();
         this.spawnAssets();
+      }
+      if(am.id==="dock1"){
+        const f = LOST_CREW.find(l=>l.first);
+        if(f && !lostRescued(f.id)) setTimeout(()=>this.showMsg("🆘 NOTRUF VON OBEN: Beim Andocken "+
+          "war eine fremde Stimme im Funk – "+f.name+" aus der Vorgänger-AG treibt seit Jahren "+
+          "in einer "+Math.round(f.alt/1000)+"-km-Bahn. Der Vertrag »Rettungsmission!« steht in "+
+          "der Missionszentrale; im Flug wählst du das Wrack mit [Z] als Ziel an.", 12), 5600);
+      }
+      if(am.id==="rescue1")
         setTimeout(()=>this.showMsg("🆘 NEBENMISSIONEN OFFEN: In alten Bahnen um Leibniz "+
           "treiben noch FÜNF Verschollene aus früheren Programmen. Alle sind zu retten – "+
           "sie bringen Geld und, was mehr wert ist, jahrzehntelange Erfahrung in deinen "+
           "Kader. Wo sie kreisen, steht in der Missionszentrale; im Flug wählst du sie mit "+
           "[Z] als Ziel an.", 12), 5600);
-      }
       Game.science += am.sci;
       /* 🧳 Gäste an Bord schlagen auf die Prämie auf (s. touristBonus). Der
          Aufschlag wird SEPARAT ausgewiesen – sonst steht auf der Missionskarte
@@ -21956,12 +22329,19 @@ const Flight = {
           cv.scale.set(sc, sc, sc);
         }
       }
-      // --- Plasma-Glühen beim Wiedereintritt: ab ~600 °C Schiffstemp (rote
-      // HUD-Anzeige) wächst ein Stoßfront-Glühen + Plasmaschweif, wie in echt.
-      // Rein visuell – die Hitze-PHYSIK sitzt in step() (heatDmg).
+      /* --- Plasma-Glühen beim Wiedereintritt: Stoßfront + Plasmaschweif.
+         Rein visuell – die Hitze-PHYSIK sitzt in step() (s. HEAT).
+         ⚠️ Die Schwellen sind auf die NEUE Temperaturskala nachgezogen (August
+         2026): `shipTemp` war früher eine mit der Luftdichte gedämpfte
+         Staupunkt-Temperatur und lief in tiefen Schichten auf über 1100 °C,
+         heute ist es die Hauttemperatur im Strahlungsgleichgewicht. Gemessen
+         auf demselben Wiedereintritt: Bauchlage 636 °C (früher ~1125), Nase
+         voran 1060 °C. Mit dem alten (600|900)-Fenster wäre ein KORREKT
+         geflogener Eintritt mit gI = 0,04 praktisch unsichtbar geblieben –
+         also gehört das Fenster dorthin, wo die Haut wirklich glüht. */
       {
         const airV = this.vel.clone().sub(bodyVel(LEIBNIZ, this.t));
-        let gI = THREE.MathUtils.clamp((this.shipTemp-600)/900, 0, 1);
+        let gI = THREE.MathUtils.clamp((this.shipTemp-460)/620, 0, 1);
         if(this.map || this.crashed || this.landed ||
            alt > LEIBNIZ.atmoH || airV.length() < 600) gI = 0;
         if(gI > 0 && !this.plasmaGroup){
@@ -22184,23 +22564,32 @@ const Flight = {
       if(!this.map) this.rcsPuff(this._rcsAxis, 1/60);
     }
     this._rcsAxis = null; this._rcsWasRot = false;
-    // Wiedereintritts-Glühen: Plasma bei hoher Geschwindigkeit in dichter Luft
-    // (Geschwindigkeit relativ zum Planeten, nicht zur Sonne!)
-    const vAir = this.vel.clone().sub(bodyVel(LEIBNIZ, this.t)).length();
-    if(!this.map && !this.landed && !this.crashed && alt<LEIBNIZ.atmoH && vAir>1200){
-      const rho = LEIBNIZ.rho0*Math.exp(-Math.max(0,alt)/LEIBNIZ.scaleH);
-      const heat = rho*vAir*vAir*vAir;
-      if(heat > 3e7){
-        const vhat = this.vel.clone().normalize();
-        const n = Math.min(5, 1+Math.floor(heat/8e7));
-        for(let i=0;i<n;i++){
-          const jit = V3((Math.random()-0.5)*6,(Math.random()-0.5)*6,(Math.random()-0.5)*6);
-          this.spawnParticle(
-            this.pos.clone().addScaledVector(vhat, this.height()/2).add(jit),
-            this.vel.clone().addScaledVector(vhat, -(50+Math.random()*80)).add(jit),
-            0.25+Math.random()*0.35, 3+Math.random()*4,
-            i%2 ? 0xffd9a0 : 0xff7a30);
-        }
+    /* 🔥 ABBRAND beim Wiedereintritt: glühende Fetzen reißen von der angeströmten
+       Seite ab und ziehen nach hinten weg.
+       ⚠️ Hängt an der HAUTTEMPERATUR (`HEAT.glow`), nicht mehr an einer eigenen
+       `rho·v³`-Schwelle: Die alte lag bei 3e7 und wurde auf einem normalen
+       Leibniz-Wiedereintritt (Spitzenwert ~3,6e6) NIE erreicht – man sah also
+       gar nichts, während das Schiff im Hintergrund Schaden nahm. Jetzt sprüht
+       es GENAU dann, wenn im HUD die Temperatur rot wird, und ein Hitzeschild
+       sprüht mit: Ein ablativer Schild BRENNT AB, das ist seine Funktionsweise.
+       Sobald die Struktur wirklich Schaden nimmt, kommen dunkle Materialbrocken
+       dazu – der sichtbare Unterschied zwischen »glüht« und »zerfällt«. */
+    if(!this.map && !this.landed && !this.crashed && this.heat && this.shipTemp > HEAT.glow){
+      const over = (this.shipTemp - HEAT.glow)/400;
+      const dmgF = Math.min(1, (this.heatDmg||0)*2.5);
+      const n = Math.min(6, 1 + Math.floor(over*2.5 + dmgF*3));
+      const wind = this.vel.clone().sub(bodyVel(LEIBNIZ, this.t));
+      const vhat = wind.lengthSq() > 1 ? wind.normalize() : V3(0,1,0);
+      const hh = this.height()/2;
+      for(let i=0;i<n;i++){
+        const jit = V3((Math.random()-0.5)*8,(Math.random()-0.5)*8,(Math.random()-0.5)*8);
+        // vorn am Staupunkt entstehen sie, nach hinten ziehen sie ab
+        this.spawnParticle(
+          this.pos.clone().addScaledVector(vhat, hh*(0.3+Math.random()*0.7)).add(jit),
+          this.vel.clone().addScaledVector(vhat, -(40+Math.random()*110)).add(jit),
+          0.25+Math.random()*0.45, 2.5+Math.random()*4.5,
+          dmgF>0.2 && i%3===0 ? 0x6b3a1c            // abplatzendes Material
+            : (i%2 ? 0xffd9a0 : 0xff7a30), 2.0);
       }
     }
     // RCS-Wölkchen beim Drehen (nur mit RCS-Ring an Bord)
@@ -23343,7 +23732,17 @@ const Flight = {
       <div class="row"><span>Temp. Umgebung</span><span>${this.ambTemp().toFixed(0)} °C</span></div>
       <div class="row"><span>Temp. Schiff</span><span style="${
         this.shipTemp>600?'color:var(--red);font-weight:700':(this.shipTemp>150?'color:#ffb347':'')
-      }">${(this.shipTemp??15).toFixed(0)} °C${this.shipTemp>600?" 🔥":""}</span></div>
+      }">${(this.shipTemp??15).toFixed(0)} °C${this.shipTemp>600?" 🔥":""}${
+        /* ⚠️ Die Grenztemperatur DAZUSCHREIBEN, sobald es ernst wird. »1040 °C«
+           allein sagt niemandem, ob das viel ist – erst »von 820« macht daraus
+           eine Handlungsaufforderung, und genau daran fehlte es beim alten
+           Modell (dort verglühte das Schiff bei angezeigten 23 °C). */
+        this.heat && this.shipTemp > this.heat.limit*0.72
+          ? ' <span style="opacity:.75;font-weight:400">/ '+Math.round(this.heat.limit)+' °C max</span>' : ""
+      }</span></div>
+      ${this.heatDmg>0.001 ? `<div class="row"><span>🔥 Struktur</span><span style="color:${
+        this.heatDmg>0.6?'var(--red)':'#ffb347'};font-weight:700">${
+        Math.round(this.heatDmg*100)} % verbrannt</span></div>` : ""}
       <div class="row"><span>Missionszeit</span><span>${this.t.toFixed(0)} s</span></div>
       <div class="row"><span>Uhrzeit 🕗</span><span>${this.clockStr(this.t)}</span></div>
       <div class="row" style="margin-top:4px;border-top:1px solid var(--blue-dark);padding-top:4px;">

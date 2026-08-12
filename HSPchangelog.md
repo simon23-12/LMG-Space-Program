@@ -2211,3 +2211,338 @@ gedeckelt = 2 400) · 10 Rover abgestellt → alle 10 (vorher 6) · **20 bemannt
 geparkt → 20 Objekte, alle 20 mit Crew** · Statusmatrix aus Eintrag (3) unverändert
 (heimflugfähig / gestrandet / unbemannt) · 63 Teile, 62 Missionen, alle Tutorials,
 keine Konsolenfehler.
+
+---
+
+## 2026-08-12 – Wiedereintrittshitze komplett neu: Hauttemperatur statt Blackbox, Zerfall statt Verpuffen
+
+Alles in `index.html`. Zwei Bug-Reports von Simon in einem:
+
+> »starship verglüht bei wiedereintritt trotz richtiger orientierung wenn man nicht C vor
+> eintritt drückt, das sollte so nicht sein. wenn das schiff richtig orientiert ist sollte
+> es reichen wenn man später C drückt. generell »verpuffen« gerade einfach die vehikel bei
+> wiedereintritt instant wenn sie kein hitzeschild haben. bekommst du das hin das die
+> richtig in der atmosphäre verglühen, das gibt dem ganzen etwas mehr realismus?«
+
+### Die Ursache: zwei Rechnungen, die nichts voneinander wussten
+
+`updateTemps` zeigte im HUD eine mit der Luftdichte gedämpfte **Staupunkt-Temperatur**,
+und `step()` sammelte parallel dazu einen abstrakten `heatDmg` aus `rho·v³`. Beide Größen
+hatten keinerlei Bezug zueinander. Gemessen am Starship aus einem 200-km-Orbit
+(Pe 30 km, SAS prograde, altes Modell):
+
+| Höhe | v | `rho·v³` | `heatDmg` | angezeigte Temp. |
+|---|---|---|---|---|
+| 63,3 km | 2 388 m/s | 2,0e5 | 0,00 → Schaden beginnt | **−131 °C** |
+| 55,4 km | 2 410 m/s | 8,5e5 | 0,17 | −136 °C |
+| 49,4 km | 2 416 m/s | 2,5e6 | 0,64 | −39 °C |
+| **47,4 km** | 2 414 m/s | **3,6e6** | **1,00 → TOD** | **+23 °C** |
+
+Das Schiff nahm also **tödlichen Hitzeschaden, während es eiskalt war**. Die Warnung hing
+an `rho·v³ > 1,5e7` – ein Wert, der auf dieser Bahn (Maximum 3,6e6) **nie** erreicht wurde;
+das Plasma-Glühen beginnt bei 600 °C und war ebenfalls nie zu sehen. Für den Spieler
+passierte bis zur Todesmeldung sichtbar **überhaupt nichts** – daher »verpufft einfach«.
+
+Dazu der zweite Teil: Der Kachelschutz verlangte `Bauch·Wind > 0,5` **oder** einen laufenden
+Bellyflop-Autopiloten. Wer sein Schiff von Hand richtig hinlegte, war also nicht geschützt,
+und es gab **keinerlei Erholung**: Einmal gesammelter Schaden blieb für immer stehen
+(gemessen: [C] bei 50 km → `heatDmg` bleibt bis zur Landung auf 0,569).
+
+### Das neue Modell: EINE Größe entscheidet – die Temperatur der Außenhaut
+
+Neuer Konstantenblock `HEAT` (bei `PANEL_SAFE_ALT`), neue Methode `Flight.heatState(wDir)`,
+`updateTemps` umgebaut, Schadensblock in `step()` ersetzt.
+
+1. **Heizrate nach Sutton-Graves** `q̇ = 1,74e-4·√(ρ/Rn)·v³` [W/m²] – **exakt die Formel,
+   die der Windkanal (`CFD.aero`, Modus »reentry«) seit jeher anzeigt.** Damit sagen
+   Windkanal und Flug endlich dasselbe.
+2. **Gleichgewichtstemperatur aus der Abstrahlung** `T = (q̇/(σ·ε))^¼`, ε = 0,85.
+3. **Die Haut folgt mit echter Wärmebilanz**: `dT/dt = (σε/C)·(T_eq⁴ − T⁴)` mit
+   `HEAT.k = σε/C = 1,15e-11` (entspricht C ≈ 4,2 kJ/(m²K), also gut 8 kg/m² Blech).
+   Die T⁴-Rückkopplung sorgt von selbst dafür, dass Abkühlen bei Rotglut schnell und knapp
+   über Umgebungstemperatur langsam geht. **Das ist der Grund, warum spätes [C] rettet.**
+   ⚠️ Der Schritt wird auf das Gleichgewicht geklemmt (`if(|dT| > |gap|) dT = gap`), sonst
+   schwingt er im Zeitraffer darüber hinaus.
+4. **Schaden nur über der Materialgrenze**, proportional zur Überschreitung:
+   `heatDmg += (T − limit)/HEAT.dmgK·dt` mit `dmgK = 9000`. Also 100 °C zu heiß = 90 s bis
+   zum Zerfall, 300 °C = 30 s, 500 °C = 18 s.
+
+**Die Grenzen sind echte Werkstoffwerte**, keine Spielbalance-Zahlen:
+
+| `HEAT.` | Wert | Material |
+|---|---|---|
+| `bare` | 550 °C | nackte Leichtbaustruktur (Aluminium) |
+| `steel` | 820 °C | Starship-Edelstahl, Kacheln nicht im Wind |
+| `tiles` | 1500 °C | Keramikkacheln (nur am Bauch!) |
+| `shield` | 2400 °C | ablativer Hitzeschild |
+
+### Der Nasenradius trägt die Orientierung – kein Autopilot-Sonderfall mehr
+
+`heatState(wDir)` rechnet `Rn` aus der **Anströmrichtung**:
+
+```js
+const along = Math.abs(nose.dot(wDir));          // 1 = längs, 0 = quer
+const Rn = Math.max(0.4, rmax*(0.25 + 1.25*(1-along*along))*(hasShield?1.8:1));
+```
+
+Ein quer liegender Rumpf ist stumpf (Stoßfront steht weit vor ihm, die Hitze bleibt in der
+Luft), ein längs angeströmter spitz. Genau deshalb legt sich das echte Starship quer und
+hat jede Kapsel einen flachen Boden. Die Kachel-Grenze läuft stetig mit der Bauchlage:
+
+```js
+const belly = V3(0,0,1).applyQuaternion(this.q).dot(wDir);
+const f = THREE.MathUtils.smoothstep(belly, -0.05, 0.35);
+limit = HEAT.steel + (HEAT.tiles-HEAT.steel)*f;
+```
+
+⚠️⚠️ **Der Sonderfall »`belly.state==="flop"` zählt auch« ist damit ERSATZLOS WEG** – die
+Bauchlage wirkt jetzt über die Geometrie. Das war genau Simons Wunsch: Wer von Hand richtig
+hinlegt, ist genauso geschützt wie der Autopilot.
+
+### Verglühen ist ein Vorgang: `burnUp()` / `stepBurnUp()` statt `explode()`
+
+Neben `explode()` (das für Aufschlag, Gasriese und Sonne unverändert bleibt):
+
+1. Der Stapel **reißt an den Bauteilfugen** auseinander – echte Teilstapel aus
+   `buildRocketGroup`, man erkennt seinen Tank wieder.
+   ⚠️⚠️ **Ein Stack mit nur EINEM Bauteil** (das häufigste Verglüh-Objekt: ein Starship
+   fliegt allein zurück) hat keine Fuge. Dann bricht der **Rumpf** selbst: drei geborstene
+   Rohrsektionen im Schiffsdurchmesser, `DoubleSide`, sodass man in die Bruchstelle
+   hineinsieht. Ohne diesen Zweig entstanden nur die neun kleinen Fetzen und der »Zerfall«
+   sah aus wie das alte Verpuffen mit Funken.
+2. Dazu 9 kleine, weißglühende Bruchstücke.
+3. Alles taumelt, glüht von hellorange über rot nach dunkelrot ab, zieht Funken und
+   zerplatzt gestaffelt (kleine 2–6 s, große 4,5–10 s).
+
+⚠️⚠️ **Materialien werden GEKLONT**, bevor sie zum Glühen gebracht werden.
+`buildRocketGroup` verteilt die `MAT.*`-Singletons, die auch in Halle, Rampe und Station
+hängen – wer sie hier mutiert, lässt die halbe Montagehalle rotglühen. (Dieselbe Falle wie
+bei den Teile-Icons.)
+
+⚠️⚠️ **`step()` braucht einen eigenen Zweig**, sonst ist vom Zerfall nichts zu sehen:
+
+```js
+if(this.crashed||this.ended){ if(this.burnT!==undefined) this.stepBurnUp(dt); return; }
+```
+
+⚠️⚠️ **Und die Kamera muss mit.** `world` wird pro Frame um −`Flight.pos` verschoben; ein
+eingefrorener Ursprung ließe die mit 2,4 km/s weiterfliegende Wolke in einem Wimpernschlag
+aus dem Bild rasen. `this.pos` zieht deshalb dem **Schwerpunkt der Trümmer** nach, und
+`camDist` zieht auf (`far*2,2 + H*1,4`, gedeckelt bei 2600, **nur nach außen**). Ohne das
+war nach gemessenen 3 s nur noch leerer Himmel zu sehen.
+
+⚠️⚠️ **`kA` (= cdA/m) der Bruchstücke ist gemessen, nicht geschätzt.** Der erste Wurf stand
+bei 0,010…0,030 – für ein Blechstück nicht abwegig, im Bild aber unbrauchbar: Bei 23 km und
+2 070 m/s sind das über 200 g Bremsverzögerung, die Stücke standen quasi sofort still und
+lagen nach 1,4 s bereits **273 m** auseinander. Jetzt das 2- bis 3-fache des Schiffswerts
+(Schiff ≈ 2,7e-4): große Stücke 3e-4…5e-4, kleine 5e-4…9e-4. Damit zieht die Wolke über
+einige Sekunden auf gut 150 m auf (gemessen 25 m nach 1,5 s, 58 m nach 3,5 s).
+
+### Sichtbarkeit: Der Spieler sieht jetzt, was passiert
+
+- **HUD**: »Temp. Schiff« zeigt ab 72 % der Grenze zusätzlich `/ 820 °C max`. Eine neue
+  Zeile **»🔥 Struktur – 46 % verbrannt«** erscheint, sobald Schaden entsteht.
+- **Warnstufen** bei 20/50/80 % Strukturschaden (`HEAT.warn`) mit eskalierendem Text.
+- **Abbrand-Funken** (`frame()`) hängen jetzt an der Hauttemperatur (`HEAT.glow` = 600 °C,
+  dieselbe Schwelle, ab der die HUD-Zeile rot wird) statt an einer eigenen
+  `rho·v³ > 3e7`-Schwelle, die auf einem normalen Leibniz-Wiedereintritt (Spitzenwert
+  ~3,6e6) **nie** erreicht wurde. Ein ablativer Schild sprüht mit – das ist seine
+  Funktionsweise. Ab echtem Schaden kommen dunkle Materialbrocken dazu.
+- **Plasma-Fenster nachgezogen**: `(shipTemp−460)/620` statt `(shipTemp−600)/900`. Die alte
+  Skala war eine gedämpfte Staupunkt-Temperatur und lief tief unten auf über 1100 °C; die
+  neue Hauttemperatur erreicht in Bauchlage 636 °C – mit dem alten Fenster wäre ein
+  KORREKT geflogener Wiedereintritt mit gI = 0,04 praktisch unsichtbar geblieben.
+
+### Windkanal an dieselbe Quelle gehängt
+
+`CFD.aero` liefert zusätzlich `limit` (aus `HEAT`) und `tiles`; die Panel-Zeile
+»Struktur hält bis X °C« steht jetzt neben der Staupunkt-Temperatur, und ein Starship
+bekommt den Kachel-Hinweis statt eines pauschalen »Hitzeschutz ✅«.
+⚠️ **Bewusst OHNE ✅/☠️-Urteil an der Referenzzahl**: Der Kanal rechnet eine feste
+Referenzlage (2300 m/s in 40 km, Heck voran), der echte Flug taucht tiefer ein. Gemessen
+kommt dieselbe ungeschützte Kapsel im Kanal auf 548 °C und im Flug auf 821 °C – ein Häkchen
+hätte also »hält« behauptet, wo der Flug zerfällt. Das Urteil steht im Tipp darunter und
+hängt an den BAUTEILEN.
+
+### Gemessen (alle Werte neu; »zerfällt« = `burnUp`)
+
+**Starship, Nase voran (SAS prograde), 200-km-Orbit, verschiedene Periapsen:**
+
+| Pe | Spitzentemperatur | Ergebnis |
+|---|---|---|
+| 50 km | 1 021 °C | zerfällt |
+| 40 km | 1 003 °C | zerfällt |
+| 30 km | 1 030 °C | zerfällt |
+| 15 km | 1 105 °C | zerfällt |
+| 0 km | 1 146 °C | zerfällt |
+
+**Starship, Bauch im Wind – VON HAND, ohne [C]** (der gemeldete Fall): Pe 40/30/15 km →
+Spitzentemperatur 737/769/810 °C, **Schaden 0,00, alle heil**.
+
+**Bellyflop-Autopilot, [C] zu verschiedenen Höhen** (200 × 30 km): 70/60/50/40/32 km →
+alle `heatDmg` **0,00**; bei [C] erst in 32 km stand die Haut schon auf 920 °C und kühlte
+danach ab. Kompletter Flug bis zur Landung: [C] bei 65 km und 50 km → **gelandet**.
+
+**Reaktionsfenster** (Ap 133 km / Pe 20 km, Nase voran, [C] erst X Sekunden nachdem die
+Haut die Grenze reißt – bei 33,3 km / 849 °C):
+
+| [C] nach | Endschaden | Ergebnis |
+|---|---|---|
+| 0 s | 0,00 | gerettet |
+| 20 s | 0,16 | gerettet |
+| 45 s | 0,59 | gerettet |
+| 60 s | 0,91 | gerettet (knapp) |
+| 90 s | 1,00 | zerfällt |
+
+Also **rund 75 Sekunden Reaktionszeit** ab der ersten sichtbaren Warnung.
+
+**Regression der dokumentierten Aussagen:**
+
+| Fall | Spitzentemp. | Ergebnis | erwartet |
+|---|---|---|---|
+| Kapsel + Hitzeschild, 200 × 30 km | 640 °C | heil | ✅ |
+| Kapsel ohne Schild, 200 × 30 km | 821 °C | zerfällt | ✅ |
+| leichte Sonde (2,15 t) ohne Schild, 500 km | 885 °C | zerfällt | ✅ (der alte »kam heil durch«-Bug bleibt gefixt) |
+| Rückkehr aus 5 000 km Apogäum, mit Schild | 829 °C | heil | ✅ |
+| Aerobraking Pe 55 km ohne Schild | 738 °C | zerfällt | ✅ |
+| Aerobraking Pe 65 km ohne Schild | 750 °C | zerfällt nach 13 h Spielzeit | ✅ (Schlupfloch bleibt zu) |
+| suborbitaler Hüpfer (Apogäum 6 km, 381 m/s) | 27 °C | Schaden 0,00 | ✅ |
+| **normaler Aufstieg in den Orbit** (Gravity Turn, 10-Teile-Rakete) | **116 °C** | Schaden 0,00 | ✅ |
+| Tutorial »starship« (75 × 22 km) mit [C] | 610 °C | **gelandet** | ✅ |
+| Tutorial »starship« ohne [C] | 1 037 °C | zerfällt | ✅ (so steht es im Tutorialtext) |
+| Kapsel-Rückkehr mit Schild + Schirm | 605 °C | gelandet mit 6 m/s | ✅ |
+
+**Zeitraffer-Stabilität** (identischer Flug, nur die Schrittweite variiert):
+
+| dt | Starship Nase voran | Kapsel + Schild |
+|---|---|---|
+| 0,05 s | 1 030 °C, zerfällt | 640 °C, heil |
+| 0,5 s | 1 030 °C, zerfällt | 643 °C, heil |
+| 1,0 s | 1 031 °C, zerfällt | 645 °C, heil |
+| 1,3 s (Warp-Maximum) | 1 031 °C, zerfällt | 647 °C, heil |
+
+**Kosten:** `updateTemps` **0,70 µs** je `step` (davon `heatState` 0,42 µs) gegen **9,06 µs**
+für den ganzen `step` – 7,8 %. Der Zerfall selbst kostet nur, solange er läuft (12 Meshes,
+~6 s).
+
+**Gegenprobe insgesamt:** 63 Bauteile bauen fehlerfrei, `CATS` deckt alle 63 ab, alle 15
+Tutorials starten und laufen, Windkanal (ascent + reentry) für alle Tutorial-Stacks ohne
+Fehler, 62 Missionen, keine Konsolenfehler.
+
+### Beim Übertragen nach HSP beachten
+
+- Der Konstantenblock `HEAT`, `Flight.heatState`, `updateTemps`, der Schadensblock in
+  `step()`, `burnUp`/`stepBurnUp` und der `step()`-Guard gehören zusammen – einzeln
+  übernommen ergibt keines davon Sinn.
+- `HEAT.dmgK`, `HEAT.k` und die vier Materialgrenzen sind auf **Leibniz'** Verhältnisse
+  kalibriert (Orbitalgeschwindigkeit ~2 400 m/s, `rho0` 1,2, `scaleH` 5 600 m). Hat der
+  HSP-Heimatplanet andere Werte, muss die Tabelle oben **neu gemessen** werden – v³ in der
+  Sutton-Graves-Formel reagiert extrem empfindlich auf die Orbitalgeschwindigkeit.
+- Alle Meldungstexte sind deutsch und müssen übersetzt werden.
+
+---
+
+## 2026-08-12 (2) – »Rettungsmission!« hatte kein Ziel (BUGFIX, Mission unspielbar)
+
+Alles in `index.html`. Bug-Report Simon:
+
+> »ich wollte gerade die erste Rettungsmission spielen (die, die die anderen dann
+> freischaltet). ich kann kein Wrack per Z anwählen. weder von leibniz startrampe noch
+> vom orbit.«
+
+### Ursache: ein Henne-Ei-Problem
+
+`rescue1` prüft `s.rescueLanded` und hat `req:["dock1"]` – aber **es wurde nie ein Ziel
+angelegt**:
+
+- Die fünf Verschollenen (`LOST_CREW`) entstehen erst **nach** ihrem Abschluss:
+  `spawnLostCrew()` stieg mit `if(!rescueUnlocked()) return;` aus, und
+  `rescueUnlocked()` ist `Game.done.includes("rescue1")`.
+- Das einzige andere mögliche Ziel wäre **eigene** gestrandete Crew – die hat nur, wer
+  vorher aus Versehen eine Mannschaft ohne Rückflug-Δv im All zurückgelassen hat.
+
+Die Mission ließ sich also annehmen, ihr Text sagte »Wähle das Wrack im Flug mit **[Z]**
+als Ziel«, und dann gab es nichts anzuwählen. Verifiziert: `targetList()` liefert das
+Wrack korrekt, sobald eines existiert – der Anwähl-Mechanismus war nie kaputt, es fehlte
+schlicht das Objekt.
+
+### Fix: die Mission bekommt ein Ziel
+
+**Neuer LOST_CREW-Eintrag `lost0` mit Flag `first:true`** – Nele Brandt, Ingenieurin,
+28 XP, **180-km-Kreisbahn**, Prämie 1000 🪙. Sie ist das Ziel von `rescue1` selbst und
+deshalb der einzige Eintrag, der schon **vor** der Mission im Orbit treibt.
+
+⚠️ Die 180 km liegen bewusst dicht über der Station (100 km): Wer `dock1` geschafft hat –
+die Voraussetzung von `rescue1` –, kann genau dieses Rendezvous bereits fliegen. Die
+Mission ist damit die Belohnung fürs Gelernte, kein neues Kunststück.
+
+```js
+function rescue1Pending(){
+  const m = MISSIONS.find(x=>x.id==="rescue1");
+  return !!m && missionAvailable(m);
+}
+function spawnLostCrew(){
+  Game.assets = Game.assets||[];
+  for(const l of LOST_CREW){
+    if(!(l.first ? (rescue1Pending() || rescueUnlocked()) : rescueUnlocked())) continue;
+    if(lostRescued(l.id)) continue;
+    if(Game.assets.some(a=>a.lost===l.id)) continue;
+    Game.assets.push({kind:"wreck", lost:l.id, body:"LEIBNIZ", alt:l.alt,
+      phase:Math.random()*Math.PI*2, name:"🆘 "+l.name, crew:[l.name]});
+  }
+}
+```
+
+⚠️ `spawnLostCrew` steigt nicht mehr global aus, sondern **pro Eintrag** – die Funktion ist
+weiterhin idempotent (`Game.assets.some(a=>a.lost===l.id)`) und darf deshalb überall hängen,
+wo sich der Missionsstand ändert. Aufgerufen wird sie jetzt an drei Stellen:
+
+- `checkMissions`, beim Abschluss von **`dock1`** (legt `lost0` an) **und** von `rescue1`
+  (legt die fünf übrigen an) – jeweils gefolgt von `this.spawnAssets()`, damit das Wrack
+  sofort in Karte und [Z] auftaucht und nicht erst beim nächsten Flug.
+- `migrateGame()` – ⚠️⚠️ **das ist der wichtige Teil für laufende Spielstände.** Ein Save,
+  in dem `rescue1` gerade offen ist, hätte sonst weiterhin nichts anzufliegen: `dock1` steht
+  schon in `Game.done` und kann nicht noch einmal erfüllt werden.
+
+Dazu ein Funkspruch beim Abschluss von `dock1` (5,6 s verzögert, wie die
+Nebenmissions-Meldung), der erklärt, wer da oben ist und wo.
+
+### Weitere Anpassungen
+
+- **Missionstext `rescue1`** nennt jetzt Name, Bahnhöhe und den Bezug zur Station, dazu den
+  Hinweis, dass eigene gestrandete Crew genauso zählt.
+- **Missionszentrale**: Der `first`-Eintrag wird in der Sektion »🆘 Rettungsmissionen« nicht
+  doppelt geführt – solange `rescue1` offen ist, steht er ja als Mission darüber; die
+  Sektion selbst geht ohnehin erst mit `rescueUnlocked()` auf. Danach zählt er normal mit
+  (»Gerettet: 1 / 6«).
+- **`cycleTarget`** erklärt am Ende der Liste, *warum* kein Wrack dabei ist – zwei Fälle,
+  beide gemeldet: Es umkreist einen anderen Körper (dann wird es bewusst nicht angeboten),
+  oder es gibt gerade keinen Rettungsfall. Vorher stand dort nur »Ziel abgewählt – freier
+  Flug«, und man suchte auf der Rampe wie im Orbit vergeblich weiter.
+
+### Verifiziert
+
+- **Simons Lage nachgestellt** (laufende Karriere, `dock1` erledigt, `rescue1` aktiv, keine
+  eigenen Assets): `migrateGame()` legt das Wrack an, `targetList()` liefert es **auf der
+  Rampe UND im Orbit**, [Z] wählt es durch (Station → 🆘 Nele Brandt → kein Ziel).
+- **Komplette Rettung:** heranfliegen (< 40 m / < 4 m/s) → Crew steigt um → landen →
+  `rescueLanded`, **+1000 🪙**, Nele Brandt als Ingenieurin mit 28 XP im Kader, `rescue1`
+  erfüllt, danach erscheinen die **fünf** weiteren Verschollenen.
+- **Idempotenz:** 5× `spawnLostCrew()` + 5× `migrateGame()` → genau 1 Asset. Bereits
+  gerettet → kein Neuspawn. Vor `dock1` → 0 Assets. Frische Karriere → 0 Assets.
+- **`dock1` im Flug erfüllt** → Wrack entsteht sofort (ohne Neustart).
+- **Der alte Weg bleibt offen:** `rescue1` mit EIGENER gestrandeter Crew erfüllt → Mission
+  zählt, Nele bleibt oben und taucht danach in den Nebenmissionen auf (6 Wracks, alle über
+  [Z] anwählbar, keine Duplikate).
+- **[Z]-Hinweise** in beiden Fällen korrekt (kein Rettungsfall / Wrack umkreist Monti).
+- 63 Bauteile, 15 Tutorials, 62 Missionen (unverändert), alle `req`-Ketten intakt, alle
+  Screens rendern, keine Konsolenfehler.
+
+### Beim Übertragen nach HSP beachten
+
+- Der Eintrag `lost0` braucht in HSP einen eigenen Namen und eine eigene Geschichte; die
+  Bahnhöhe sollte wieder **knapp über der dortigen Station** liegen – das ist der Kern der
+  Auslegung, nicht die absolute Zahl.
+- `rescue1Pending()`, die pro-Eintrag-Bedingung in `spawnLostCrew()`, der `dock1`-Zweig in
+  `checkMissions`, der `migrateGame`-Aufruf und der Ausschluss in der Missionszentrale
+  gehören zusammen.
