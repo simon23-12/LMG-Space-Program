@@ -2546,3 +2546,149 @@ Nebenmissions-Meldung), der erklärt, wer da oben ist und wo.
 - `rescue1Pending()`, die pro-Eintrag-Bedingung in `spawnLostCrew()`, der `dock1`-Zweig in
   `checkMissions`, der `migrateGame`-Aufruf und der Ausschluss in der Missionszentrale
   gehören zusammen.
+
+---
+
+## 2026-08-12 (3) – Der Hitzeschild muss im WIND stehen (Wiedereintritts-Tutorial war folgenlos)
+
+Alles in `index.html`. Bug-Report Simon:
+
+> »kleiner regressionsbug wegen wiedereintritt: wollte gerade das mit wiedereintritt
+> ausprobieren. hab das tutorial zum wiedereintritt gemacht und konnte einfach
+> »durchfliegen«, schiff wurde heiß aber es ist nix passiert. kanns sein dass du mit dem
+> adjustment vorher den trigger für die zerströrung verschoben hast?«
+
+### ⚠️ Es war KEINE Regression – nachgemessen
+
+Der alte Algorithmus wurde auf derselben Bahn parallel mitintegriert (`heatDmg`
+beeinflusst die Flugbahn nicht, man kann also beide Formeln gleichzeitig führen).
+Ergebnis am Tutorial-Stack `["chute","pod","shield","rcs","decoupler","fin","tankM","engVac"]`:
+
+| Spielweise | ALT `heatDmg` | NEU `heatDmg` |
+|---|---|---|
+| Stufe dran, prograde (der gemeldete Fall) | **0,00** | 0,00 |
+| Stufe dran, retrograde | **0,00** | 0,00 |
+| getrennt, retrograde (Soll-Lösung) | 0,00 | 0,00 |
+| getrennt, prograde | **0,00** | 0,00 |
+
+Beide Modelle prüften nur, **ob** irgendwo im Stapel ein `shield`-Teil steckt – nicht, ob er
+im Wind steht. Das Verhalten war also seit jeher so; der Umbau hat es weder verschoben noch
+verschlimmert.
+
+### Der echte Fehler: Das Tutorial verspricht Konsequenzen, die es nie gab
+
+Der Text sagt in Schritt 1 »Die verbrauchte Antriebsstufe … hat **keinen Hitzeschutz**.
+Trenne sie ab mit der [Leertaste]!«, in Schritt 2 »Der Hitzeschild zeigt nach unten – also
+muss die Kapsel **gegen die Flugrichtung** zeigen« und im Abschluss »ohne Retrograde-
+Ausrichtung riskierst du die Crew«. Man konnte aber mit voller Stufe und Nase voran einfach
+durchfliegen. Die Tutorial-TEXTE waren immer richtig – es fehlte die Mechanik dahinter.
+
+### Fix: `Flight.heatState` prüft, was tatsächlich angeströmt wird
+
+```js
+const nd = nose.dot(wDir);                    // >0: Nase voran, <0: Heck voran
+const iShield = stack.findIndex(id=>PARTS[id].type==="shield");
+let ahead = 0, shieldOk = iShield >= 0;
+if(shieldOk){
+  const hOf = i => (isRadial(stack[i]) || cargoInStarship(stack, stack[i], i))
+    ? 0 : PARTS[stack[i]].h;
+  if(nd >= 0) for(let i=0; i<iShield; i++) ahead += hOf(i);
+  else        for(let i=stack.length-1; i>iShield; i--) ahead += hOf(i);
+  if(along < 0.35) ahead = HEAT.shadow + 1;   // quer angeströmt deckt er nichts ab
+  shieldOk = ahead <= HEAT.shadow;
+}
+```
+
+Der Stumpfheits-Bonus (`hasShield ? 1.8 : 1` im Nasenradius) hängt jetzt ebenfalls an
+`shieldOk` – ein abgeschatteter Schild formt die Stoßfront nicht.
+
+**Neue Konstante `HEAT.shadow` = 8 m.** Gemessen am Tutorial-Stack (Bauhöhe zwischen dem
+angeströmten Ende und dem Schild): korrekt getrennt und retrograd **2,5 m** (der RCS-Ring
+unter dem Schild), Stufe noch dran **42 m**, Nase voran **19 m**.
+⚠️ 8 statt der zuerst gesetzten 5: Unter einem Schild darf durchaus Kleinkram sitzen
+(RCS-Ring 2,5 · Batterie 5 · Andockring 3 · Trenner 2,5) – zwei davon rissen die 5-m-Grenze
+schon. 8 lässt ein bis zwei Kleinteile durch und trennt trotzdem klar von einer Stufe.
+
+### `HEAT.bare` 550 → 500 °C
+
+Alu-Legierungen verlieren ab 200 °C rapide an Festigkeit und haben bei 500 °C unter Last
+praktisch nichts mehr (Schmelzpunkt ~640 °C) – 500 ist die ehrlichere Zahl. **Ausschlaggebend
+war die Messung:** Eine Kapsel, die MIT Schild, aber verkehrt herum einträgt (Spieler hält
+aktiv SAS prograde), landete bei 550 °C auf `heatDmg` **0,91…0,97** – sie überlebte mit 97 %
+verbrannter Struktur, und zwar rein zufällig. Ein didaktisch wichtiger Fall darf nicht an
+einer 3-%-Marge hängen; mit 500 °C endet er eindeutig.
+
+### Sichtbarkeit: neuer Zustand `shieldWrong`
+
+Sonst wäre es wieder unsichtbar tödlich – genau der Fehler, der zwei Einträge weiter oben
+behoben wurde. »Kein Hitzeschild« wäre hier zudem gelogen, es steht ja einer im Bauplan:
+
+- **Flug-Warnung** nennt den Grund und die Abhilfe – und unterscheidet dabei, ob noch eine
+  Stufe hängt (`this.v.segs.length>1` → »[Leertaste] abtrennen«) oder ob nur die Fluglage
+  falsch ist (»[T] bis RETROGRADE«).
+- **HUD-Zeile** »🛡️ Hitzeschild – nicht im Wind!« (rot), sobald es ernst wird.
+- **Zerfalls-Meldung** erklärt beides in einem Satz.
+
+### ⚠️⚠️ Und ein Warnkasten in der MONTAGEHALLE (`VAB.renderInfo`)
+
+Ohne ihn wäre die Regel eine **Sackgasse**: Wer keinen Stufentrenner unter dem Schild hat,
+kann die Stufe im Flug gar nicht abwerfen und merkt das erst beim Wiedereintritt. Gerechnet
+wird, was nach dem letzten Abwurf unter dem Schild übrig bleibt – bis zur nächsten
+Stufengrenze (`isStageBreak`), denn alles darunter fliegt ohnehin weg:
+
+| Stapel | Warnung |
+|---|---|
+| `chute+pod+shield+decoupler+fin+tankM+engVac` (richtig) | keine |
+| dito **mit RCS unter dem Schild** | keine |
+| `chute+pod+shield+rcs+fin+tankM+engVac` (Schild über eigener Stufe) | **verdeckt (40 m)** |
+| Tutorial-Stack `orbit` | **verdeckt (40 m)** |
+| `chute3+pod+shield` | keine |
+| ohne Schild | keine |
+
+⚠️ Die Tutorial-Szenarien `orbit`, `burns` und `evatut` tragen den Schild tatsächlich über
+ihrer eigenen Oberstufe – **bewusst NICHT geändert**: Keines davon verlangt eine Rückkehr
+(nachgeprüft: nur `first`, `land`, `reentry`, `launchwindow` und `starship` haben `landed`
+im Check), und ein Umbau der Stacks würde Masse, Δv und Stufenzahl verschieben.
+
+### Gemessen (nachher)
+
+**Wiedereintritts-Tutorial, alle Spielweisen:**
+
+| Spielweise | Spitzentemp. | Zustand | Ergebnis |
+|---|---|---|---|
+| Stufe dran, prograde (der gemeldete Fall) | 721 °C | `shieldWrong` | **zerfällt** |
+| Stufe dran, retrograde | 715 °C | `shieldWrong` | **zerfällt** |
+| getrennt + retrograde (Soll) | 597 °C | `shield` | heil |
+| getrennt + SAS aus (passive Stabilisierung) | 597 °C | `shield` | heil |
+| getrennt, aber AKTIV falsch herum gehalten | 679 °C | `shieldWrong` | **zerfällt** |
+| spät gerettet: trennen + retrograde bei 45 km | 617 °C | `shield` | heil |
+
+⚠️ »SAS aus« rettet, weil die passive Aero-Stabilisierung die Kapsel schildvoraus dreht –
+das ist gewollt und physikalisch richtig (eine Kapsel IST so stabil). Gefährlich wird es nur,
+wenn man aktiv dagegenhält. (Im Test zeigte sich nebenbei: Ohne Eingriff geht irgendwann die
+Batterie leer, SAS schaltet ab und die Kapsel dreht sich von selbst richtig.)
+
+**Regression – alle bisherigen Aussagen halten:**
+
+| Fall | Spitzentemp. | Ergebnis |
+|---|---|---|
+| Kapsel + Schild, 200 × 30 km | 640 °C | heil |
+| Kapsel ohne Schild, 200 × 30 km | 797 °C | zerfällt |
+| leichte Sonde ohne Schild, 500 km | 881 °C | zerfällt |
+| Rückkehr aus 5 000 km mit Schild | 829 °C | heil |
+| Aerobraking Pe 55 km ohne Schild | 673 °C | zerfällt |
+| Starship Nase voran | 1 030 °C | zerfällt |
+| **Starship Bauchlage** | 637 °C | **gelandet** |
+| suborbitaler Hüpfer (Apogäum 6 km) | 27 °C | Schaden 0,00 |
+| normaler Aufstieg in den Orbit | 116 °C | Schaden 0,00 |
+
+63 Bauteile, 15 Tutorials (alle starten und laufen), Windkanal + VAB-Infopanel für alle
+Tutorial-Stacks ohne Fehler, 62 Missionen, keine Konsolenfehler.
+
+### Beim Übertragen nach HSP beachten
+
+- `HEAT.shadow`, der `shieldOk`-Block in `heatState`, der `shieldWrong`-Zweig in den drei
+  Meldungen und der VAB-Warnkasten gehören zusammen. Ohne den Warnkasten wird die Regel zur
+  Sackgasse.
+- Die 8 m sind aus den BAUTEILHÖHEN abgeleitet – bei anderen Teilemaßen neu messen: Sie muss
+  über »ein bis zwei Kleinteile« und deutlich unter »eine Stufe« liegen.

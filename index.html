@@ -2619,10 +2619,27 @@ const HEAT = {
      bis nahe an die Gleichgewichtstemperatur und ähnlich lange zum Abkühlen; das
      ist genau das Reaktionsfenster, das [C] braucht. */
   k:     1.15e-11,
-  bare:   550,             // nackte Leichtbaustruktur (Aluminium)
+  /* Nackte Leichtbaustruktur (Aluminium). ⚠️ 500 statt der zuerst gesetzten 550:
+     Alu-Legierungen verlieren schon ab 200 °C rapide an Festigkeit und haben bei
+     500 °C unter aerodynamischer Last praktisch nichts mehr (Schmelzpunkt ~640 °C)
+     – 500 ist also die ehrlichere Zahl. Ausschlaggebend war aber die Messung: Eine
+     Kapsel, die MIT Schild, aber verkehrt herum einträgt, landete bei 550 °C auf
+     `heatDmg` 0,91…0,97 – sie überlebte mit 97 % verbrannter Struktur, und zwar
+     rein zufällig. Ein didaktisch wichtiger Fall darf nicht an einer 3-%-Marge
+     hängen; mit 500 °C endet er eindeutig. */
+  bare:   500,
   steel:  820,             // Starship-Edelstahl ohne Kacheln im Wind
   tiles: 1500,             // Keramikkacheln (nur am Bauch!)
   shield:2400,             // ablativer Hitzeschild
+  /* Wie viel Rumpf darf zwischen dem angeströmten Ende und dem Hitzeschild
+     stehen, bevor er wirkungslos ist? (Meter – s. Flight.heatState.) Gemessen am
+     Wiedereintritts-Tutorial: korrekt getrennt und retrograd 2,5 m (der RCS-Ring
+     unter dem Schild), mit noch angehängter Antriebsstufe 42 m, Nase voran 19 m.
+     ⚠️ 8 statt der zuerst gesetzten 5: Unter einem Schild darf durchaus KLEINKRAM
+     sitzen (RCS-Ring 2,5 · Batterie 5 · Andockring 3 · Trenner 2,5) – zwei davon
+     rissen die 5-m-Grenze schon. 8 lässt ein bis zwei Kleinteile durch und trennt
+     trotzdem klar von einer Stufe (39,5–42 m) und von »Nase voran« (19 m). */
+  shadow:   8,
   /* Schadensrate = Überschreitung/dmgK je Sekunde, der Zerfall also nach
      `dmgK/Überschreitung` Sekunden: 100 °C zu heiß → 90 s, 300 °C → 30 s,
      500 °C → 18 s. So bleibt ein knapper Fall lange genug sichtbar, um noch
@@ -12513,6 +12530,34 @@ const VAB = {
           Nutzlast ist dann schon frei, bevor [F] überhaupt drankommt. Baue es ÜBER den Stufentrenner,
           direkt unter die Nutzlast.</small></div>`;
     }
+    /* 🛡️ Verdeckt der eigene Stapel den Hitzeschild?
+       ⚠️⚠️ Ein Schild schützt nur, was HINTER ihm liegt (s. Flight.heatState /
+       HEAT.shadow) – hängt unter ihm noch eine ganze Stufe, fängt die den
+       Feuerball ab und verglüht. Das ist Physik und seit August 2026 auch
+       Spielmechanik; ohne diesen Hinweis wäre es aber eine Sackgasse: Wer keinen
+       Stufentrenner unter dem Schild hat, kann die Stufe im Flug gar nicht
+       abwerfen und merkt das erst beim Wiedereintritt. Gerechnet wird, was nach
+       dem letzten Abwurf UNTER dem Schild übrig bleibt – bis zur nächsten
+       Stufengrenze, denn alles darunter fliegt ohnehin weg. */
+    {
+      const iSh = this.stack.findIndex(id=>PARTS[id].type==="shield");
+      if(iSh >= 0){
+        const sep = autoSepIdx(this.stack);
+        let below = 0;
+        for(let i=iSh+1; i<this.stack.length; i++){
+          if(isStageBreak(this.stack, i, sep)) break;      // ab hier wird abgeworfen
+          if(!isRadial(this.stack[i]) && !cargoInStarship(this.stack, this.stack[i], i))
+            below += PARTS[this.stack[i]].h;
+        }
+        if(below > HEAT.shadow)
+          html += `<div class="stage-box" style="border-color:var(--red)">
+            🛡️ <b>Der Hitzeschild ist nach unten verdeckt (${below.toFixed(0)} m).</b>
+            <small style="color:var(--muted)">Beim Wiedereintritt fliegt das UNTERE Ende voran – dort steht
+            dann nicht der Schild, sondern die Stufe darunter, und die hat keinen Hitzeschutz.
+            Setze einen <b>Stufentrenner direkt unter den Hitzeschild</b>, dann lässt sich alles
+            Überflüssige vor dem Eintritt abwerfen (im Flug: [Leertaste], danach [T] auf RETROGRADE).</small></div>`;
+      }
+    }
     // Starship auf Superheavy: trennt sich ohne Stufentrenner (s. autoSepIdx)
     if(autoSepIdx(this.stack) >= 0)
       html += `<div class="stage-box" style="border-color:var(--blue)">
@@ -16354,16 +16399,43 @@ const Flight = {
     let rmax = 4;
     for(const id of stack) rmax = Math.max(rmax, (PARTS[id].w||0)/2);
     const nose = V3(0,1,0).applyQuaternion(this.q);
+    const nd = nose.dot(wDir);
     // 1 = längs angeströmt (Nase oder Heck voran), 0 = quer
-    const along = Math.abs(nose.dot(wDir));
+    const along = Math.abs(nd);
+    /* ⚠️⚠️ EIN HITZESCHILD SCHÜTZT NUR, WENN ER AUCH IM WIND STEHT (August 2026).
+       Vorher genügte es, dass irgendwo im Stapel ein `shield`-Teil steckt – und
+       zwar in BEIDEN Modellen, dem alten wie dem neuen. Damit war das
+       Wiedereintritts-Tutorial folgenlos: Es sagt »die verbrauchte Antriebsstufe
+       hat keinen Hitzeschutz, trenne sie ab« und »ohne Retrograde-Ausrichtung
+       riskierst du die Crew«, aber man konnte mit voller Stufe und Nase voran
+       einfach durchfliegen (Bug-Report Simon, Screenshot bei 793 °C).
+       Gemessen am Tutorial-Stack, Bauhöhe zwischen dem angeströmten Ende und dem
+       Schild: Stufe noch dran **42 m**, Nase voran **19 m**, korrekt getrennt und
+       retrograd nur **2,5 m** (der RCS-Ring unter dem Schild). `HEAT.shadow` = 5 m
+       trennt das sauber – ein Schild deckt ab, was direkt hinter ihm liegt, aber
+       keine ganze Stufe. */
+    const iShield = stack.findIndex(id=>PARTS[id].type==="shield");
+    let ahead = 0, shieldOk = iShield >= 0;
+    if(shieldOk){
+      // Was steht zwischen dem angeströmten Ende und dem Schild? (Index 0 = Spitze)
+      const hOf = i => (isRadial(stack[i]) || cargoInStarship(stack, stack[i], i))
+        ? 0 : PARTS[stack[i]].h;
+      if(nd >= 0) for(let i=0; i<iShield; i++) ahead += hOf(i);              // Nase voran
+      else        for(let i=stack.length-1; i>iShield; i--) ahead += hOf(i); // Heck voran
+      /* ⚠️ Quer angeströmt deckt der Schild gar nichts ab – dann liegt die
+         Rumpfflanke im Wind. Ein taumelndes Schiff ist ungeschützt, und genau
+         deshalb dreht die passive Aero-Stabilisierung es retrograde. */
+      if(along < 0.35) ahead = HEAT.shadow + 1;
+      shieldOk = ahead <= HEAT.shadow;
+    }
     /* Stumpfheit aus der Anströmung: quer liegend zählt der halbe Rumpf als
        Nasenradius, längs nur die schlanke Spitze. Ein ablativer Schild ist eine
        flache Schale und damit noch stumpfer als der Rumpf – das ist der Grund für
-       die Form jeder echten Kapsel. */
-    const hasShield = stack.some(id=>PARTS[id].type==="shield");
-    const Rn = Math.max(0.4, rmax*(0.25 + 1.25*(1-along*along))*(hasShield?1.8:1));
-    let limit = HEAT.bare, kind = "bare";
-    if(hasShield){ limit = HEAT.shield; kind = "shield"; }
+       die Form jeder echten Kapsel. ⚠️ Den Bonus gibt es nur, wenn der Schild
+       auch wirklich vorn liegt. */
+    const Rn = Math.max(0.4, rmax*(0.25 + 1.25*(1-along*along))*(shieldOk?1.8:1));
+    let limit = HEAT.bare, kind = iShield>=0 ? "shieldWrong" : "bare";
+    if(shieldOk){ limit = HEAT.shield; kind = "shield"; }
     else if(stack.some(id=>PARTS[id].type==="starship")){
       /* Kacheln sitzen NUR am Bauch (+Z körperfest) – wie in echt. Der Schutz
          wächst also stetig damit, wie weit der Bauch der Anströmung zugewandt
@@ -19385,9 +19457,11 @@ const Flight = {
     this.showMsg("💥🔥 AUSEINANDERGEBROCHEN! "+(
       kind==="steel"||kind==="tilesPart"
         ? "Die Kacheln lagen nicht im Wind – der blanke Stahl hat es nicht ausgehalten. Nächstes Mal früher [C] Bauchlage."
-        : kind==="tiles"||kind==="shield"
-          ? "Selbst der Hitzeschutz war überfordert – flacher eintreten (höhere Periapsis) oder vorher abbremsen."
-          : "Ohne Hitzeschild hält keine Struktur einen Wiedereintritt aus – ein »Hitzeschild« unter die Kapsel!")+
+        : kind==="shieldWrong"
+          ? "Der Hitzeschild war an Bord, lag aber nicht im Wind: Erst die verbrauchte Stufe abtrennen [Leertaste], dann mit [T] auf RETROGRADE gehen – der Schild muss VORAUS fliegen."
+          : kind==="tiles"||kind==="shield"
+            ? "Selbst der Hitzeschutz war überfordert – flacher eintreten (höhere Periapsis) oder vorher abbremsen."
+            : "Ohne Hitzeschild hält keine Struktur einen Wiedereintritt aus – ein »Hitzeschild« unter die Kapsel!")+
       (this.crew&&this.crew.length?" Die Crew rettet sich per Schleudersitz! 🪂":""), 99);
   },
   /* Nachlauf des Zerfalls: die Trümmer fliegen WEITER (das Schiff selbst ist weg).
@@ -20536,13 +20610,23 @@ const Flight = {
         if(descending && T > lim*0.72 &&
            (this._heatMsgT===undefined || this.t-this._heatMsgT>7)){
           this._heatMsgT = this.t;
+          /* ⚠️ Der Fall »Schild an Bord, wirkt aber nicht« braucht eine EIGENE
+             Meldung, die den Grund nennt – sonst liest man »kein Hitzeschild«,
+             während einer im Bauplan steht, und sucht den Fehler an der falschen
+             Stelle. Was genau davorsteht, weiß `heatState`: eine noch hängende
+             Stufe (dann abtrennen) oder die falsche Fluglage (dann [T] retrograde). */
           this.showMsg(
             st==="shield" ? "🔥 Wiedereintritt – der Hitzeschild glüht! (Das ist sein Job.)"
             : st==="tiles" ? "🔥 Wiedereintritt – die Kacheln glühen! Bauch schön im Wind halten."
             : T > lim
               ? (st==="steel"||st==="tilesPart"
                  ? "🚨🔥 ZU HEISS! Die Kacheln liegen nicht im Wind – sofort [C] Bauchlage!"
-                 : "🚨🔥 ZU HEISS! Ohne Hitzeschild hält die Struktur das nicht lange aus.")
+                 : st==="shieldWrong"
+                   ? "🚨🔥 ZU HEISS! Der Hitzeschild liegt NICHT im Wind – "+
+                     (this.v.segs.length>1
+                       ? "die Stufe darunter fängt den Feuerball ab: [Leertaste] abtrennen!"
+                       : "die Kapsel muss mit dem Schild voraus fliegen: [T] bis RETROGRADE!")
+                   : "🚨🔥 ZU HEISS! Ohne Hitzeschild hält die Struktur das nicht lange aus.")
               : "⚠️🔥 Die Außenhaut glüht – "+Math.round(T)+" °C.", 4);
         }
         if(T > lim){
@@ -23740,6 +23824,8 @@ const Flight = {
         this.heat && this.shipTemp > this.heat.limit*0.72
           ? ' <span style="opacity:.75;font-weight:400">/ '+Math.round(this.heat.limit)+' °C max</span>' : ""
       }</span></div>
+      ${this.heat && this.heat.kind==="shieldWrong" && this.shipTemp > this.heat.limit*0.72
+        ? `<div class="row"><span>🛡️ Hitzeschild</span><span style="color:var(--red);font-weight:700">nicht im Wind!</span></div>` : ""}
       ${this.heatDmg>0.001 ? `<div class="row"><span>🔥 Struktur</span><span style="color:${
         this.heatDmg>0.6?'var(--red)':'#ffb347'};font-weight:700">${
         Math.round(this.heatDmg*100)} % verbrannt</span></div>` : ""}
