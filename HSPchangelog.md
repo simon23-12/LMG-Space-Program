@@ -2761,11 +2761,43 @@ kommentarlos an einer Zahl. Der freie Platz ist eine Entscheidung fürs Rollensp
 
 ### 2. `lost0` heißt jetzt Anja Lehmann und ist Wissenschaftlerin
 
-Reine Umbenennung auf Wunsch von Simon (`LOST_CREW`, Eintrag `first:true`):
+Umbenennung auf Wunsch von Simon (`LOST_CREW`, Eintrag `first:true`):
 `name:"Nele Brandt", role:"ing"` → **`name:"Anja Lehmann", role:"sci"`**, `xp` bleibt 28
 (= Veteran*in, Level 4). Story von »Flugingenieurin« auf »Forschungsleiterin« umgeschrieben,
-Name auch im Missionstext `rescue1` ersetzt. Sonst nichts – die Mechanik hängt an `id`,
-nicht am Namen. (In HSP ohnehin ein eigener Name; nur die Rolle `sci` übernehmen.)
+Name auch im Missionstext `rescue1` ersetzt.
+
+⚠️⚠️ **Damit ist es NICHT getan – ein Verschollener wird an zwei Stellen konserviert**
+(Nachtrag, Bug-Report Simon mit Screenshot: im HUD trieb weiter »🆘 Nele Brandt«):
+
+- `spawnLostCrew()` schreibt Name und Crew **einmal** ins Wrack (`name:"🆘 "+l.name`,
+  `crew:[l.name]`) – danach lebt der Name im Spielstand weiter, nicht in `LOST_CREW`.
+- Nach der Rettung steht er zusätzlich im Kader.
+- **Der stille Teil:** `onLanded` suchte den Eintrag mit `LOST_CREW.find(l=>l.name===n)`.
+  Mit einem Wrack aus einem älteren Spielstand wäre die Rettung als *eigene gestrandete
+  Crew* verbucht worden: **0 statt 1000 🪙, kein Kaderplatz, kein `Game.lostRescued`.**
+
+**Fix, zwei Hälften.** (a) Migration:
+
+```js
+const CREW_RENAMES = {"Nele Brandt":"Anja Lehmann"};   // eine Zeile je Umbenennung
+function renameLostCrew(){ /* Wrack-name+crew, Kader (inkl. Rolle), Game.crewPick */ }
+// migrateGame(): renameLostCrew() VOR spawnLostCrew()
+```
+
+⚠️ `a.name` nur überschreiben, wenn `a.lost` gesetzt ist – bei einem Schiff ist `name` der
+SCHIFFsname. (b) Zuordnung im Flug über die ID statt über den Namen: `checkRescue` legt
+`Flight.rescuedLost[name] = o.d.lost` ab (Reset in `start()`), `onLanded` sucht
+`LOST_CREW.find(l=>l.id===(this.rescuedLost||{})[n]) || LOST_CREW.find(l=>l.name===n)`.
+Damit übersteht jede künftige Umbenennung auch einen laufenden Flug.
+
+**Verifiziert:** Alt-Wrack im Spielstand → nach dem Laden »🆘 Anja Lehmann« (genau 1 Wrack,
+kein Doppelgänger), `Game.crewPick` mitgezogen · schon gerettete »Nele Brandt« im Kader →
+Anja Lehmann, Rolle auf `sci` korrigiert, alter Name weg · Rettung mit absichtlich
+UNmigriertem Wrack → **1000 🪙, 0 🧪, `lostRescued:["lost0"]`, im Kader »Anja Lehmann
+(Wissenschaftler*in, 28 XP)«**.
+
+(In HSP heißen die Verschollenen ohnehin anders; zu übernehmen sind die **Mechanik**
+`CREW_RENAMES`/`renameLostCrew` + die ID-Zuordnung und die Rolle `sci` für `lost0`.)
 
 ### 3. Der Hitzeschild gehört ganz nach unten – vier Tutorial-Bauten
 
@@ -2821,3 +2853,75 @@ Kapsel schildvoraus) · getrennt, aber aktiv falsch herum gehalten 679 °C zerf�
   sonst prüfen, was nach `stage()` wirklich übrig bleibt.
 - Alle 15 Tutorial-Stacks nach der Änderung gegengeprüft: `capError` überall null,
   keine unbekannten Bauteil-IDs, Schild-Verdeckung in allen vier Bauten **0 m**.
+
+---
+
+## 2026-08-12 (5) – [L] gilt für das GEWÄHLTE ZIEL, nicht immer für die Station (BUGFIX)
+
+Alles in `index.html`. Bug-Report Simon: »Ich kann mit L nicht docken, wenn ich nah an der
+zu rettenden Kapsel bin.«
+
+**Symptom (Screenshot):** 105 m vor dem Wrack, 12,6 m/s relativ. Das HUD schreibt
+»💡 **[L] – der Docking-Autopilot übernimmt!**«, [L] antwortet
+»**Zu weit weg zum Andocken: 1479,5 km** – unter 200 m ranfliegen«.
+
+**Ursache:** Zwei Stellen maßen gegen verschiedene Objekte. Der HUD-Tipp hing am Abstand
+zum **gewählten Ziel** (`d < 200`), `toggleDock()` und `updateAutoDock()` rechneten dagegen
+fest mit `stationPos()`/`stationVel()`. Der Autopilot konnte also ausschließlich die
+Raumstation anfliegen – ausgerechnet bei der Rettung, wo der Feinanflug (unter 40 m und
+4 m/s) genau die Stelle ist, für die es ihn gibt.
+
+**Fix:**
+
+```js
+const AUTODOCK_RANGE = 200;   // EINE Quelle für Tipp, Guard und Fehlermeldung
+const AUTODOCK_HOLD  = 24;    // Halteabstand an Objekten OHNE Port
+dockTarget(){                 // Ziel schlägt Station – aber nur in Reichweite
+  const t = this.target;
+  const station = {kind:"station", name:"…", pos:tt=>stationPos(tt), vel:tt=>stationVel(tt)};
+  if(!t || (t.kind!=="wreck" && t.kind!=="tanker")) return station;
+  if(this.pos.distanceTo(t.pos(this.t)) <= AUTODOCK_RANGE) return t;
+  if(this.pos.distanceTo(stationPos(this.t)) <= AUTODOCK_RANGE) return station;
+  return t;
+}
+```
+
+- `this.autoDock` ist jetzt das **Zielobjekt** statt `true` (alle bisherigen Stellen prüfen
+  nur auf truthy – der Typwechsel ist unkritisch, `kind` steuert die Verzweigungen).
+- `updateAutoDock` bekommt einen Zweig für **Wrack/Tanker**: kein Andockpunkt, kein
+  `dockNow()`, sondern Ausbremsen auf `AUTODOCK_HOLD`. Weil 24 m unter den Schwellen von
+  `checkRescue` (40 m / 4 m/s) und `checkTanker` (60 m / 4 m/s) liegt, **löst der Anflug die
+  Aktion selbst aus**. Ende, sobald das Objekt aus `Game.assets` verschwunden ist ODER die
+  Relativgeschwindigkeit unter 1 m/s liegt – danach gibt der Autopilot das Steuer zurück
+  (solange er läuft, ist die Handsteuerung gesperrt; ein ewig haltender Anflug fühlt sich
+  wie ein Hänger an). Abbruchdistanz 500 m (Station) bzw. 800 m.
+- ⚠️ **Docking-Port nur an der Station verlangen** – am Wrack klettert die Crew außen um,
+  am Tanker wird über die Nähe umgepumpt. Am Wrack prüft [L] stattdessen `isCrewedStack`
+  (eine Sonde kann niemanden aufnehmen). Die Starship-Bugklappe (`NOSE_OPEN`) öffnet
+  weiterhin nur für die Station, ebenso die »Autopilot fliegt noch an«-Meldung von `[I]`.
+- HUD-Texte sagen jetzt, was [L] beim jeweiligen Ziel wirklich tut: »der Autopilot fliegt
+  die Rettung an!« / »fliegt ran und tankt!« / »der Docking-Autopilot übernimmt!«, und die
+  Statuszeile heißt »🤖 Rettungs-Anflug läuft« bzw. »Anflug auf den Tanker läuft«.
+- `targetList()` gibt Wrack- und Tanker-Einträgen zusätzlich `asset:d` mit (damit der
+  Autopilot merkt, wann das Objekt verbraucht ist).
+
+**Verifiziert** (jeweils programmgesteuert geflogen):
+
+| Fall | Ergebnis |
+|---|---|
+| Wrack 105 m / 12,6 m/s (der gemeldete Fall) | 🤖 Rettungs-Anflug → **nach 31 s an Bord**, Autopilot beendet |
+| Tanker 160 m, Tanks bei 10 % | **nach 49 s alle Tanks voll**, Autopilot beendet |
+| Wrack, Schiff OHNE Docking-Port | erlaubt (kein Port nötig) |
+| Wrack, unbemannte Sonde | Absage: »Für eine Rettung braucht es ein BEMANNTES Schiff« |
+| Wrack 120 m, 40 m/s relativ | Absage: »Zu schnell … erst grob abbremsen« |
+| Wrack 350 m | Absage: »unter 200 m ranfliegen« |
+| Wrack weit gewählt, Station 150 m | → Station, ganz normal angedockt |
+| Station 200 / 150 / 60 m | unverändert 🔗 nach 74 / 58 / 10 s |
+| Station 20 m / 1 m/s | unverändert sofort 🔗 |
+| Tutorial »Rendezvous & Docking« | unverändert 🔗 |
+
+### Beim Übertragen nach HSP beachten
+
+Der Kern ist die Trennung »Andocken (Station, mit Port)« ↔ »Rendezvous (Objekt ohne Port)«.
+Wenn HSP andere Schwellen für Rettung/Umpumpen hat, muss `AUTODOCK_HOLD` **darunter** liegen –
+sonst hält der Autopilot kurz vor der Auslösung an und es passiert gar nichts.

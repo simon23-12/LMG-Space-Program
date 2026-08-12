@@ -1773,6 +1773,17 @@ const ASSET_ICON = {ship:"🚀", tanker:"⛽", wreck:"🆘", sat:"📡", rover:"
 /* Seitlicher Abstand zweier Liegeplätze an der »Großen Pause« (s. dockBerthZ) –
    34 Einheiten sind gut zwei Rumpfdurchmesser eines Starships. */
 const DOCK_BERTH = 34;
+/* Ab welchem Abstand übernimmt der Anflug-Autopilot [L]? EINE Quelle für
+   `toggleDock`, den HUD-Tipp und die Fehlermeldung – die drei standen früher
+   dreimal als »200« im Code, und der HUD-Tipp bezog sich auf das ZIEL, während
+   [L] gegen die Station maß (s. toggleDock). */
+const AUTODOCK_RANGE = 200;
+/* Halteabstand des Autopiloten an Objekten OHNE Port (Wrack, Tanker): Er bremst
+   dort auf Relativgeschwindigkeit null aus, statt anzudocken.
+   ⚠️ 24 m liegt bewusst unter den Auslöseschwellen von `checkRescue` (40 m /
+   4 m/s) und `checkTanker` (60 m / 4 m/s) – der Anflug LÖST die Aktion also
+   selbst aus, statt kurz davor stehen zu bleiben. */
+const AUTODOCK_HOLD = 24;
 /* ---------- Orbitale Tankstellen ----------------------------------------
    Ein geparktes Objekt trägt seinen Treibstoff im Schnappschuss (`fuel`, JE
    STUFE). ⚠️ Feststoff (`srb`) zählt NICHT mit: Ein Feststoffbooster lässt sich
@@ -2365,6 +2376,35 @@ const LOST_CREW = [
    story:"Die Legende: 14 Flüge, zwei Monde, und dann ein Ventil, das nicht schloss. "+
          "Sie treibt am weitesten draußen – und wartet am längsten."}
 ];
+/* ---------- 🆘 Umbenannte Verschollene (Spielstand-Reparatur) ----------
+   ⚠️⚠️ Name und Rolle stehen in LOST_CREW – im SPIELSTAND liegen sie aber als
+   KOPIE: `spawnLostCrew` schreibt sie beim ersten Mal als `name` und `crew` ins
+   Wrack, nach der Rettung stehen sie im Kader. Eine Umbenennung in LOST_CREW
+   erreicht ein laufendes Spiel deshalb NICHT von selbst – dort trieb weiter das
+   alte Wrack (HUD-Ziel, Missionszeile, »… an Bord«, Bug-Report Simon mit
+   Screenshot). Schlimmer: `onLanded` suchte den Eintrag über den NAMEN, eine
+   Rettung mit altem Wrack wäre also als »eigene gestrandete Crew« verbucht
+   worden – ohne Prämie, ohne Kaderplatz, ohne `Game.lostRescued`-Häkchen.
+   Eine Zeile je Umbenennung; `migrateGame` zieht Wrack, Kader und VAB-Auswahl
+   nach, die Zuordnung im Flug läuft zusätzlich über die `lost`-ID. */
+const CREW_RENAMES = {"Nele Brandt":"Anja Lehmann"};
+function renameLostCrew(){
+  for(const oldN in CREW_RENAMES){
+    const newN = CREW_RENAMES[oldN];
+    for(const a of (Game.assets||[])){
+      if(!Array.isArray(a.crew) || !a.crew.includes(oldN)) continue;
+      a.crew = a.crew.map(n=>n===oldN?newN:n);
+      if(a.lost) a.name = "🆘 "+newN;      // ⚠️ nur beim Wrack – sonst ist `name` der SCHIFFsname
+    }
+    const r = (Game.roster||[]).find(x=>x.name===oldN);
+    if(r){                                  // schon gerettet: auch die Rolle nachziehen
+      r.name = newN;
+      const l = LOST_CREW.find(x=>x.name===newN);
+      if(l) r.role = l.role;
+    }
+    Game.crewPick = (Game.crewPick||[]).map(n=>n===oldN?newN:n);
+  }
+}
 function rescueUnlocked(){ return (Game.done||[]).includes("rescue1"); }
 function lostRescued(id){ return (Game.lostRescued||[]).includes(id); }
 /* Steht die Mission »Rettungsmission!« (rescue1) an? Dann muss ihr Ziel (`first`)
@@ -3169,6 +3209,11 @@ function migrateGame(){
      `dock1` noch einmal erfüllen – und das geht nicht, es steht ja schon in
      `Game.done`. */
   if(!Array.isArray(Game.lostRescued)) Game.lostRescued = [];
+  /* ⚠️ VOR `spawnLostCrew()`: Erst den alten Namen im Bestands-Wrack heilen,
+     dann anlegen – sonst stünde nach einer Umbenennung kurzzeitig BEIDES da
+     (der alte Eintrag hat dieselbe `lost`-ID, die Doppelgänger-Sperre greift
+     also, aber nur wenn das alte Wrack schon repariert ist). */
+  renameLostCrew();
   spawnLostCrew();
 }
 /* Auto-Save: Fortschritt überlebt das Schließen des Browsers.
@@ -15114,7 +15159,7 @@ const Flight = {
     }
     // Langzeit-Systeme: Flags, Kader-Boni, Stationsausbau, Orbit-Inventar
     this.statOrbit=false; this.statDocked=false; this.statForeign=false;
-    this.rescued=[]; this.rescueLanded=false;
+    this.rescued=[]; this.rescuedLost={}; this.rescueLanded=false;
     this.commDead=false; this._commMsgT=undefined;
     this.rebuildStation();
     this.spawnAssets();
@@ -17445,31 +17490,69 @@ const Flight = {
       this.showMsg("🔓 Abgedockt – sanft abgestoßen. Gute Weiterreise!",3);
       return;
     }
-    if(!hasDockPort(this.v.stack)){
-      this.showMsg("Kein Docking-Port an Bord! 🔗 (Bauteil »Klette«, Kategorie Struktur – "+
-        "ein Starship hat einen in der Nase.)",4); return;
-    }
     // Läuft der Autopilot schon? [L] bricht ihn ab.
     if(this.autoDock){
       this.autoDock = null;
-      this.showMsg("🤖 Docking-Autopilot abgebrochen – du hast wieder das Steuer.",2);
+      this.showMsg("🤖 Autopilot abgebrochen – du hast wieder das Steuer.",2);
       return;
     }
-    const d  = this.pos.distanceTo(stationPos(this.t));
-    const rv = this.vel.distanceTo(stationVel(this.t));
-    if(d > 200){
-      this.showMsg("Zu weit weg zum Andocken: "+(d>=10000?(d/1000).toFixed(1)+" km":d.toFixed(0)+" m")+" – unter 200 m ranfliegen, dann übernimmt der Docking-Autopilot!",3); return;
+    /* ⚠️⚠️ [L] gilt für das GEWÄHLTE ZIEL, nicht immer für die Station
+       (Bug-Report Simon: »ich kann mit L nicht docken, wenn ich nah an der zu
+       rettenden Kapsel bin«). Er stand 105 m vor dem Wrack, das HUD schrieb
+       »💡 [L] – der Docking-Autopilot übernimmt!« – und [L] maß trotzdem gegen
+       die Station und antwortete »Zu weit weg zum Andocken: 1479,5 km«. Der
+       Feinanflug ist genau die Stelle, an der der Autopilot da sein muss: Er
+       existiert, weil das Heranrobben auf 40 m und 4 m/s von Hand für die AG zu
+       schwer ist – bei einer RETTUNG gilt das nicht weniger als an der Station. */
+    const tg = this.dockTarget();
+    /* ⚠️ Ein Docking-PORT ist nur an der Station nötig. An einem Wrack klettert
+       die Crew außen um (`checkRescue`), am Tanker wird über die Nähe umgepumpt
+       (`checkTanker`) – dort einen Port zu verlangen wäre eine erfundene Hürde. */
+    if(tg.kind==="station" && !hasDockPort(this.v.stack)){
+      this.showMsg("Kein Docking-Port an Bord! 🔗 (Bauteil »Klette«, Kategorie Struktur – "+
+        "ein Starship hat einen in der Nase.)",4); return;
     }
-    if(d > 30 || rv > 3){
-      // Unter 200 m: der Autopilot übernimmt den Feinanflug (RCS-Regelung)
-      if(rv > 25){ this.showMsg("Zu schnell für den Autopiloten: "+rv.toFixed(0)+" m/s relativ – erst grob abbremsen (SAS: ZIEL-BREMSE)!",3); return; }
-      this.autoDock = true;
-      this.sas = "off"; this.throttle = 0;
-      this.warpI = Math.min(this.warpI, 1);
-      this.showMsg("🤖 DOCKING-AUTOPILOT übernimmt den Feinanflug – zurücklehnen! ([L] bricht ab)",4);
-      return;
+    if(tg.kind==="wreck" && !isCrewedStack(this.v.stack)){
+      this.showMsg("🆘 Für eine Rettung braucht es ein BEMANNTES Schiff – "+
+        "eine Sonde kann niemanden aufnehmen.",4); return;
     }
-    this.dockNow();
+    const d  = this.pos.distanceTo(tg.pos(this.t));
+    const rv = this.vel.distanceTo(tg.vel(this.t));
+    if(d > AUTODOCK_RANGE){
+      this.showMsg("Zu weit weg für den Autopiloten ("+tg.name+"): "+
+        (d>=10000?(d/1000).toFixed(1)+" km":d.toFixed(0)+" m")+" – unter "+AUTODOCK_RANGE+
+        " m ranfliegen, dann übernimmt er!",3); return;
+    }
+    if(rv > 25){ this.showMsg("Zu schnell für den Autopiloten: "+rv.toFixed(0)+
+      " m/s relativ – erst grob abbremsen (SAS: ZIEL-BREMSE)!",3); return; }
+    if(tg.kind==="station" && d <= 30 && rv <= 3){ this.dockNow(); return; }
+    this.autoDock = tg;
+    this.sas = "off"; this.throttle = 0;
+    this.warpI = Math.min(this.warpI, 1);
+    this.showMsg(
+      tg.kind==="wreck"  ? "🤖🆘 RETTUNGS-ANFLUG: Der Autopilot bringt dich an "+tg.name+
+                           " heran – dann klettert die Crew zu dir herüber. ([L] bricht ab)"
+    : tg.kind==="tanker" ? "🤖⛽ ANFLUG-AUTOPILOT auf "+tg.name+
+                           " – bei Kontakt wird automatisch umgepumpt. ([L] bricht ab)"
+    :                      "🤖 DOCKING-AUTOPILOT übernimmt den Feinanflug – zurücklehnen! ([L] bricht ab)", 5);
+  },
+  /* Worauf zielt [L]? Das GEWÄHLTE Ziel schlägt die Station – aber nur, wenn es
+     überhaupt ein Objekt zum Heranfliegen ist (Wrack/Tanker). Bei »Ziel: Minzi«
+     oder ganz ohne Ziel bleibt es die »Große Pause«, wie eh und je.
+     ⚠️ EINE Quelle für `toggleDock`, `updateAutoDock` und den HUD-Tipp – laufen
+     die auseinander, verspricht das HUD wieder etwas, das [L] nicht tut. */
+  dockTarget(){
+    const t = this.target;
+    const station = {kind:"station", name:"Raumstation »Große Pause«",
+                     pos:tt=>stationPos(tt), vel:tt=>stationVel(tt)};
+    if(!t || (t.kind!=="wreck" && t.kind!=="tanker")) return station;
+    /* ⚠️ Ein weit entferntes Ziel darf das Andocken nicht BLOCKIEREN: Wer ein
+       Wrack am anderen Ende des Orbits angewählt hat und gerade 50 m vor der
+       Station steht, will andocken. Also: das Ziel gewinnt, wenn es in
+       Reichweite ist – sonst die Station, wenn SIE in Reichweite ist. */
+    if(this.pos.distanceTo(t.pos(this.t)) <= AUTODOCK_RANGE) return t;
+    if(this.pos.distanceTo(stationPos(this.t)) <= AUTODOCK_RANGE) return station;
+    return t;
   },
   /* Oberkante des Docking-Ports über der Stack-Unterkante (für portgenaues
      Andocken); Fallback = Stack-Spitze, falls gar keiner verbaut ist.
@@ -17523,8 +17606,44 @@ const Flight = {
      (didaktische Vereinfachung – das echte Rendezvous davor bleibt Handarbeit!) */
   updateAutoDock(dt){
     if(this.crashed || this.ended || this.docked || this.landed){ this.autoDock = null; return; }
-    const sp = stationPos(this.t), sv = stationVel(this.t);
-    if(this.pos.distanceTo(sp) > 500){ this.autoDock = null; this.showMsg("🤖 Autopilot abgebrochen – zu weit abgetrieben!",3); return; }
+    const tg = this.autoDock;
+    const sp = tg.pos(this.t), sv = tg.vel(this.t);
+    if(this.pos.distanceTo(sp) > (tg.kind==="station" ? 500 : 800)){
+      this.autoDock = null; this.showMsg("🤖 Autopilot abgebrochen – zu weit abgetrieben!",3); return; }
+    /* ---------- Wrack / Tanker: RENDEZVOUS statt Andocken ----------
+       Beide haben keinen Port. Der Autopilot bremst auf `AUTODOCK_HOLD` neben
+       dem Objekt aus; `checkRescue` bzw. `checkTanker` lösen dabei von selbst
+       aus (ihre Schwellen liegen darüber). Ist das Objekt danach aus
+       `Game.assets` verschwunden, ist der Auftrag erledigt. */
+    if(tg.kind!=="station"){
+      if(tg.asset && !(Game.assets||[]).includes(tg.asset)){
+        this.autoDock = null;
+        this.showMsg("🤖 ✅ Anflug beendet – der Autopilot gibt dir das Steuer zurück.",4);
+        return;
+      }
+      const rel = this.pos.clone().sub(sp), d = rel.length();
+      const rv = this.vel.clone().sub(sv);
+      const vWant = d > AUTODOCK_HOLD
+        ? rel.clone().normalize().multiplyScalar(-Math.min(3, Math.max(0.3, (d-AUTODOCK_HOLD)/8)))
+        : V3(0,0,0);                       // angekommen: Relativgeschwindigkeit auf null
+      const dv = vWant.sub(rv), dvl = dv.length();
+      if(dvl > 1e-4) this.vel.addScaledVector(dv.normalize(), Math.min(1.5, dvl/dt)*dt);
+      // Nase aufs Objekt drehen – reine Optik, aber man sieht, worauf er zielt
+      const nose = V3(0,1,0).applyQuaternion(this.q);
+      const to = sp.clone().sub(this.pos).normalize();
+      const full = new THREE.Quaternion().setFromUnitVectors(nose, to);
+      this.q.premultiply(new THREE.Quaternion().slerp(full, Math.min(1, 1.2*dt)));
+      /* ⚠️ Angekommen = FERTIG, nicht »ewig Position halten«: Solange der
+         Autopilot läuft, ist die Handsteuerung gesperrt (s. step()) – ein
+         stehen bleibender Anflug fühlte sich wie ein Hänger an. Rettung und
+         Umpumpen sind bei diesem Abstand ohnehin längst ausgelöst. */
+      if(d <= AUTODOCK_HOLD + 6 && this.vel.distanceTo(sv) < 1){
+        this.autoDock = null;
+        this.showMsg("🤖 ✅ Angekommen: "+Math.round(d)+" m neben "+tg.name+
+          ", Relativgeschwindigkeit fast null – du hast wieder das Steuer.",5);
+      }
+      return;
+    }
     // Ziel ist nicht das Stationszentrum, sondern der ANFLUGPUNKT vor dem
     // Docking-Port (+X-Achse): Port-Kontakt bei x≈16.2 + halbe Schiffslänge.
     const contact = 16.2 + (this.dockPortTop() - this.height()/2);
@@ -17567,7 +17686,7 @@ const Flight = {
     for(const d of (Game.assets||[])){
       if(d.kind!=="tanker" || d.body!=="LEIBNIZ") continue;
       const r = LEIBNIZ.R + d.alt, w = Math.sqrt(LEIBNIZ.mu/Math.pow(r,3));
-      list.push({kind:"tanker", name:d.name||"Tanker ⛽", alt:d.alt,
+      list.push({kind:"tanker", name:d.name||"Tanker ⛽", alt:d.alt, asset:d,
         ap:d.alt, pe:d.alt, fuel:assetFuel(d), cap:tankCapacity(d.stack),
         phase0:d.phase, w,
         pos:t=>this.assetPos(d,t), vel:t=>this.assetVel(d,t)});
@@ -17585,7 +17704,7 @@ const Flight = {
       if(d.kind!=="wreck" || !d.crew || !d.crew.length || d.body!==hereKey) continue;
       const b = BODY_BY_NAME()[d.body] || LEIBNIZ;
       const r = b.R + d.alt, w = Math.sqrt(b.mu/Math.pow(r,3));
-      list.push({kind:"wreck", name:d.name||"Wrack 🆘", alt:d.alt,
+      list.push({kind:"wreck", name:d.name||"Wrack 🆘", alt:d.alt, asset:d,
         ap:d.alt, pe:d.alt, crew:d.crew, lost:d.lost, phase0:d.phase, w,
         pos:t=>this.assetPos(d,t), vel:t=>this.assetVel(d,t)});
     }
@@ -18120,7 +18239,7 @@ const Flight = {
        das Spiel sagt trotzdem, man solle andocken. Also sagen, was wirklich
        los ist – samt Restabstand, damit man sieht, dass es vorangeht. */
     if(!this.docked){
-      if(this.autoDock){
+      if(this.autoDock && this.autoDock.kind==="station"){
         const d = Math.round(this.pos.distanceTo(stationPos(this.t)));
         this.showMsg("🤖 Der Andock-Autopilot fliegt noch an – noch " + d +
                      " m. Sobald »🔗 ANGEDOCKT« steht, baut [I] das Modul ein.", 4);
@@ -18406,6 +18525,17 @@ const Flight = {
       if(rv > 4) continue;
       this.rescued = this.rescued||[];
       this.rescued.push(...o.d.crew);
+      /* ⚠️⚠️ Wer da genau zusteigt, merkt sich der Flug über die `lost`-ID des
+         Wracks – NICHT über den Namen. `onLanded` hat den Eintrag früher mit
+         `LOST_CREW.find(l=>l.name===n)` gesucht, und damit hing die ganze
+         Belohnung (Prämie, Kaderplatz, `Game.lostRescued`) an einer
+         Zeichenkette, die auch im Spielstand liegt: Eine Umbenennung in
+         LOST_CREW hätte eine laufende Rettung still zur »eigenen gestrandeten
+         Crew« gemacht. */
+      if(o.d.lost){
+        this.rescuedLost = this.rescuedLost||{};
+        for(const n of o.d.crew) this.rescuedLost[n] = o.d.lost;
+      }
       this.crew.push(...o.d.crew.map(n=>"🆘 "+n));
       Game.assets.splice(Game.assets.indexOf(o.d),1);
       this.world.remove(o.mesh);
@@ -20949,7 +21079,8 @@ const Flight = {
         /* 🆘 Verschollene aus den Nebenmissionen: Sie bringen GELD und einen
            sehr erfahrenen Menschen in den Kader – aber **keine Wissenschaft**
            (s. LOST_CREW). Eine Rettung ist kein Experiment. */
-        const lost = LOST_CREW.find(l=>l.name===n);
+        const lost = LOST_CREW.find(l=>l.id===(this.rescuedLost||{})[n]) ||
+                     LOST_CREW.find(l=>l.name===n);
         if(lost){
           if(lostRescued(lost.id)) continue;
           (Game.lostRescued = Game.lostRescued||[]).push(lost.id);
@@ -22438,7 +22569,10 @@ const Flight = {
          läuft oder das Schiff angedockt ist – vorher wäre es reine Deko, und
          eine dauerhaft offene Nase überlebt keinen Wiedereintritt. */
       {
-        const want = (this.docked || this.autoDock) ? NOSE_OPEN : 0;
+        /* ⚠️ Die Bugklappe geht nur für die STATION auf – am Wrack und am Tanker
+           wird nicht gekoppelt, dort fliegt der Autopilot nur heran. */
+        const want = (this.docked || (this.autoDock && this.autoDock.kind==="station"))
+          ? NOSE_OPEN : 0;
         this.noseAnim += (want - this.noseAnim)*0.09;
         this.rocketGroup.traverse(o=>{
           if(o.name==="nosePivot") o.rotation.z = -o.userData.side * this.noseAnim;
@@ -23930,7 +24064,12 @@ const Flight = {
             '<br><small style="color:var(--muted)">'+this.targetInfo(this.target)+
             ' <span style="opacity:.8">· [Z] Ziel wechseln</span></small>';
           let tip = "";
-          if(d < 200) tip = '<b style="color:var(--green)">[L] – der Docking-Autopilot übernimmt!</b>';
+          /* ⚠️ Der Tipp muss sagen, was [L] beim DIESEM Ziel wirklich tut – am
+             Wrack wird nicht angedockt, sondern herangeflogen (s. toggleDock). */
+          if(d < AUTODOCK_RANGE) tip = '<b style="color:var(--green)">[L] – '+(
+            this.target.kind==="wreck"  ? "der Autopilot fliegt die Rettung an!"
+          : this.target.kind==="tanker" ? "der Autopilot fliegt ran und tankt!"
+          : "der Docking-Autopilot übernimmt!")+'</b>';
           else if(d < 20000) tip = "Nase aufs ROSA ✛ halten + Schub geben – es führt dich automatisch hin";
           else if(this.body()===LEIBNIZ){
             // Phasenwinkel ums Zentrum: voraus = niedriger fliegen, hinten = höher
@@ -23945,7 +24084,10 @@ const Flight = {
           out += '<br><small style="color:var(--muted)">💡 '+tip+'</small>';
         }
         return out; })()}
-      ${this.autoDock?'<br><b style="color:var(--green)">🤖 Docking-Autopilot aktiv <small>[L] Abbruch</small></b>':""}
+      ${this.autoDock?'<br><b style="color:var(--green)">🤖 '+(
+          this.autoDock.kind==="wreck"  ? "Rettungs-Anflug läuft"
+        : this.autoDock.kind==="tanker" ? "Anflug auf den Tanker läuft"
+        : "Docking-Autopilot aktiv")+' <small>[L] Abbruch</small></b>':""}
       ${(()=>{ const sd=this.pos.distanceTo(stationPos(this.t));
         let out = "";
         if(this.docked){
@@ -23956,7 +24098,7 @@ const Flight = {
           const sv=this.vel.distanceTo(stationVel(this.t));
           out = '<br>🛰 »Große Pause«: <b>'+(sd>=10000?(sd/1000).toFixed(1)+" km":sd.toFixed(0)+" m")+
             '</b> · rel. <b>'+sv.toFixed(1)+' m/s</b>';
-          if(sd < 200 && !this.landed) out += '<br><small style="color:var(--muted)">💡 <b style="color:var(--green)">[L] – der Docking-Autopilot übernimmt!</b></small>';
+          if(sd < AUTODOCK_RANGE && !this.landed) out += '<br><small style="color:var(--muted)">💡 <b style="color:var(--green)">[L] – der Docking-Autopilot übernimmt!</b></small>';
           else if(sd < 20000 && !this.landed) out += '<br><small style="color:var(--muted)">💡 Nase aufs ROSA ✛ halten + Schub geben – es führt dich automatisch hin</small>';
         }
         return out; })()}

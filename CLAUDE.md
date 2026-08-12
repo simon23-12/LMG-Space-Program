@@ -866,7 +866,32 @@ alle Meshes standen in der Szene. Jetzt:
 - `#admLocked` unten rechts sagt, WAS noch fehlt und WOMIT man es findet.
 
 ## Raumstation »Große Pause«
-`STATION` + `stationPos(t)`/`stationVel(t)`: exakter 100-km-Kreisorbit um Leibniz (on rails), immer da (Karriere/Sandbox/Tutorial). Docking: Part `dock`, Taste **[L]**: < 30 m & < 3 m/s = sofort; **30–200 m (rel < 25 m/s) = Docking-Autopilot** `autoDock`/`updateAutoDock` (RCS-Magie: Sollgeschw. min(3, d/25) auf die Station zu, dockt < 26 m via `dockNow()`; [L] bricht ab; übersteuert Handsteuerung, Warp≤2, Abbruch > 500 m). Angedockt = `Flight.docked`: Schiff folgt Station on rails (`dockOffset`). SAS-Modus `"tgt"` (ZIEL-BREMSE, < 50 km) bremst relativ zum **gewählten Ziel** (sonst Station). Türkiser ◆-Navball-Marker < 50 km (folgt `Flight.target`), HUD-Zielzeile < 400 km, Kartenmarker »Große Pause«. **Rosa ✛ = Anflug-Assistent** (drawNavball, 40 m–50 km): optimale Brennrichtung `norm(dirZiel·vWant − relVel)` mit `vWant=clamp(d/60, 2, 45)` – Nase draufhalten + Schub = automatisch lenkendes UND bremsendes Rendezvous ohne Vorbeischießen (getestet: 3 km→190 m in ~3,5 min, Ankunft 3,5 m/s). Rendezvous-Tutorial nutzt NUR noch das ✛ (keine ZIEL-BREMSE-Choreografie mehr).
+`STATION` + `stationPos(t)`/`stationVel(t)`: exakter 100-km-Kreisorbit um Leibniz (on rails), immer da (Karriere/Sandbox/Tutorial). Docking: Part `dock`, Taste **[L]**: < 30 m & < 3 m/s = sofort; **30–200 m (`AUTODOCK_RANGE`, rel < 25 m/s) = Docking-Autopilot** `autoDock`/`updateAutoDock` (RCS-Magie: Sollgeschw. min(3, d/25) auf die Station zu, dockt < 26 m via `dockNow()`; [L] bricht ab; übersteuert Handsteuerung, Warp≤2, Abbruch > 500 m).
+- ⚠️⚠️ **[L] gilt für das GEWÄHLTE ZIEL, nicht immer für die Station** (`dockTarget()`,
+  August 2026): Bei einem **Wrack** oder **Tanker** fliegt derselbe Autopilot ein
+  RENDEZVOUS statt eines Andockmanövers – er bremst auf `AUTODOCK_HOLD` = 24 m aus, und
+  weil das unter den Auslöseschwellen von `checkRescue` (40 m / 4 m/s) und `checkTanker`
+  (60 m / 4 m/s) liegt, löst der Anflug die Aktion **selbst** aus. Danach gibt er das
+  Steuer zurück (Objekt aus `Game.assets` verschwunden ODER angekommen mit rel < 1 m/s) –
+  ein ewig Position haltender Autopilot fühlt sich wie ein Hänger an, denn solange er
+  läuft, ist die Handsteuerung gesperrt.
+  ⚠️ Der Bug dahinter (Bug-Report Simon): Er stand **105 m vor dem Wrack**, das HUD
+  schrieb »💡 [L] – der Docking-Autopilot übernimmt!« (der Tipp hing am ZIEL-Abstand),
+  und [L] maß gegen die **Station** und antwortete »Zu weit weg zum Andocken: 1479,5 km«.
+  Der Feinanflug ist genau die Stelle, an der der Autopilot da sein muss – er existiert,
+  weil das Heranrobben auf 40 m und 4 m/s von Hand für die AG zu schwer ist, und bei
+  einer RETTUNG gilt das nicht weniger als an der Station.
+  ⚠️ **Ein Docking-PORT ist nur an der Station nötig** – am Wrack klettert die Crew außen
+  um, am Tanker wird über die Nähe umgepumpt; dort einen Port zu verlangen wäre eine
+  erfundene Hürde. Am Wrack prüft [L] dafür `isCrewedStack` (eine Sonde kann niemanden
+  aufnehmen), und die Starship-Bugklappe (`NOSE_OPEN`) geht nur für die STATION auf.
+  ⚠️ Ein **weit entferntes** Ziel darf das Andocken nicht blockieren: `dockTarget()`
+  nimmt das Ziel nur, wenn es in Reichweite ist, sonst die Station, wenn SIE in
+  Reichweite ist. Verifiziert: Wrack 105 m/12,6 m/s → Rettung nach 31 s (Crew an Bord,
+  Autopilot beendet) · Tanker 160 m → Tanks voll nach 49 s · Wrack ohne Port → geht ·
+  unbemannte Sonde am Wrack → Klartext-Absage · 40 m/s relativ → »erst abbremsen« ·
+  350 m → »unter 200 m ranfliegen« · Wrack weit gewählt + Station 150 m → Station ·
+  Station 200/150/60 m → unverändert angedockt (74/58/10 s), Rendezvous-Tutorial okay. Angedockt = `Flight.docked`: Schiff folgt Station on rails (`dockOffset`). SAS-Modus `"tgt"` (ZIEL-BREMSE, < 50 km) bremst relativ zum **gewählten Ziel** (sonst Station). Türkiser ◆-Navball-Marker < 50 km (folgt `Flight.target`), HUD-Zielzeile < 400 km, Kartenmarker »Große Pause«. **Rosa ✛ = Anflug-Assistent** (drawNavball, 40 m–50 km): optimale Brennrichtung `norm(dirZiel·vWant − relVel)` mit `vWant=clamp(d/60, 2, 45)` – Nase draufhalten + Schub = automatisch lenkendes UND bremsendes Rendezvous ohne Vorbeischießen (getestet: 3 km→190 m in ~3,5 min, Ankunft 3,5 m/s). Rendezvous-Tutorial nutzt NUR noch das ✛ (keine ZIEL-BREMSE-Choreografie mehr).
 - **Orbit-Ziele & Startfenster:** Auf der Rampe wählt **[Z]** Ziele durch (NUR auf der Äquator-Rampe "eq" – sonst Guard in `cycleTarget` + HUD-Hinweis; `Flight.target` via `targetList()` = Station + geparkte LEIBNIZ-Tanker, im Flug dazu Planeten/Monde mit Bordcomputer). `nextLaunchWindow(tg)`: Rampe ist inertial fix, Fenster = Ziel bei **2π−0.52 + `padStationAngle(pad)`** (≈30° hinter der Rampe; seit der prozeduralen Küstensuche liegt die Rampe nicht mehr bei Länge 0! Verifiziert: Ziel steht beim Start auf 330,2°). `clockStr(t)` = Spieluhr ab 08:00 (HUD "Uhrzeit"). `launchWindowMiss` wird in **`stage()`** gesetzt (NICHT im step-landed-Zweig – stage() setzt landed/flew selbst!). HUD rechts: Pad = Countdown/"FENSTER OFFEN", Flug = Phasenwinkel-Tipps (voraus→niedriger fliegen, hinten→höher). `canWarp`: auf der Rampe (landed) voller Warp. Tutorial id "launchwindow" (Start→Fenster→Orbit→Phase→Autopilot-Docking).
 
 ## Interplanetare Reisen (`transferWindow` / `ejectionWait` / `findEncounter` / `travelPanel`)
@@ -2002,6 +2027,23 @@ die Wracks an (idempotent über `a.lost`).
   man lernt nichts Neues über das Sonnensystem. `onLanded` unterscheidet deshalb zwei Fälle –
   eigene gestrandete Crew wie bisher (+3 XP, +25 🧪 je Person), Verschollene: `Game.funds +=
   cash`, neuer `Game.roster`-Eintrag mit 25–40 XP (Veteran*in bis LEGENDE), 0 🧪.
+- ⚠️⚠️ **Ein Verschollener wird an ZWEI Stellen konserviert – Umbenennen braucht deshalb
+  eine Migration** (`CREW_RENAMES` / `renameLostCrew`, August 2026): `spawnLostCrew` schreibt
+  Name und Crew EINMAL ins Wrack (`name`, `crew`), nach der Rettung stehen sie im Kader.
+  Ein laufendes Spiel erreicht eine Änderung an `LOST_CREW` also NICHT (Bug-Report Simon
+  nach der Umbenennung `lost0`: im HUD trieb weiter »🆘 Nele Brandt«). Schlimmer war der
+  stille Teil: `onLanded` suchte den Eintrag mit `LOST_CREW.find(l=>l.name===n)` – mit
+  altem Wrack wäre die Rettung als **eigene gestrandete Crew** verbucht worden, also
+  0 statt 1000 🪙, kein Kaderplatz und kein Häkchen in `Game.lostRescued`.
+  Zwei Hälften: `renameLostCrew()` (in `migrateGame`, **vor** `spawnLostCrew`) zieht Wrack,
+  Kader (samt Rolle) und `Game.crewPick` nach – eine Zeile je Umbenennung in
+  `CREW_RENAMES`; und `checkRescue` merkt sich die **`lost`-ID** des Wracks in
+  `Flight.rescuedLost`, `onLanded` sucht damit zuerst über die ID und erst dann über den
+  Namen. ⚠️ `a.name` nur bei `a.lost` überschreiben – bei einem SCHIFF ist das der
+  Schiffsname. Verifiziert: Alt-Wrack → »🆘 Anja Lehmann« (kein Doppelgänger, 1 Wrack) ·
+  schon gerettete »Nele Brandt« im Kader → Anja Lehmann, Rolle auf `sci` korrigiert ·
+  Rettung mit absichtlich UNmigriertem Wrack → 1000 🪙, 0 🧪, `lostRescued:["lost0"]`,
+  im Kader »Anja Lehmann (Wissenschaftler*in, 28 XP)«.
 - ⚠️ **Wracks mit Crew sind über [Z] anwählbar** (`targetList`, `kind:"wreck"`) – ohne Ziel
   gibt es weder das rosa Anflug-✛ noch den ◆-Marker noch die HUD-Zielzeile, und man sucht
   eine 40-m-Kapsel in einem 600-km-Orbit von Hand (Bug-Report Simon). Angeboten werden nur
