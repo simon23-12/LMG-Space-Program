@@ -30,10 +30,12 @@ const TUTORIALS = [
      Nächster Schritt: das Tutorial <b>In den Orbit</b>!`},
 
   {id:"orbit", icon:"🛰️", title:"In den Orbit", sub:"Zweistufige Rakete steht bereit – flieg den Gravity Turn.",
-   scenario:{stack:["chute","pod","shield","rcs","tankM","engVac","decoupler","inter","fin","tankL","tankL","engMain"]},
+   scenario:{stack:["chute","pod","rcs","shield","decoupler","tankM","engVac","decoupler","inter","fin","tankL","tankL","engMain"]},
    steps:[
-    {text:`Diese zweistufige Rakete hat genug Δv für einen Orbit (~3400 m/s) – und einen
-      <b>Hitzeschild</b> unter der Kapsel für die Rückkehr!<br><br>
+    {text:`Diese Rakete hat zwei Antriebsstufen und genug Δv für einen Orbit (~3400 m/s).
+      Ganz oben sitzt die Rückkehrkapsel: darunter der <b>Hitzeschild</b> und ein eigener
+      <b>Stufentrenner</b> – für den Heimweg wirfst du alles darunter ab, damit der Schild
+      als Erstes in die Luft taucht.<br><br>
       Ein Orbit heißt: <b>so schnell zur Seite fliegen</b>, dass man beim Fallen immer an der
       Erde vorbeifällt!<br><br>Zünde mit <b>[Leertaste]</b> und steig senkrecht.`,
      check:(o,F)=>!F.landed && F.flew},
@@ -53,8 +55,10 @@ const TUTORIALS = [
      check:o=>o.pe>70000},
    ],
    done:`DU BIST IM ORBIT! 🎉 Du fliegst jetzt ohne Treibstoff für immer im Kreis.
-     Heimweg: SAS Retrograde, brennen bis Pe < 35 km – dein <b>Hitzeschild</b> übersteht
-     das Feuer des Wiedereintritts (ohne ihn: 💥!), dann Fallschirm [P].`},
+     Heimweg: SAS Retrograde, brennen bis Pe < 35 km – dann die leere Stufe mit
+     <b>[Leertaste]</b> abwerfen und wieder auf Retrograde stellen. Erst jetzt zeigt der
+     <b>Hitzeschild</b> nach vorn und übersteht das Feuer des Wiedereintritts (ohne ihn –
+     oder mit der Stufe davor: 💥!). Unter 5 km: Fallschirm [P].`},
 
   {id:"node", icon:"◆", title:"Manöverknoten: Reise nach Monti", sub:"Du startest direkt im Orbit – plane den Transfer.",
    scenario:{stack:["chute","pod","rcs","fin","tankM","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:80000}},
@@ -138,16 +142,17 @@ const TUTORIALS = [
      (Crash gehabt? <b>↩ Neustart</b> setzt das Szenario zurück.)`},
 
   {id:"reentry", icon:"🔥", title:"Wiedereintritt überleben", sub:"Stufe abtrennen, Schild ausrichten, Schirm ziehen.",
-   scenario:{stack:["chute","pod","shield","rcs","decoupler","fin","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:75000, pe:28000}},
+   scenario:{stack:["chute","pod","rcs","shield","decoupler","fin","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:75000, pe:28000}},
    steps:[
     {text:`Rückkehr vom Orbit! Deine Bahn taucht bereits in die Atmosphäre
       (Periapsis 28 km – sieh in der Karte <b>[M]</b> nach).<br><br>
       Die verbrauchte Antriebsstufe brauchst du nicht mehr – und sie hat keinen
       Hitzeschutz. <b>Trenne sie ab mit der [Leertaste]!</b>`,
      check:(o,F)=>F.v.segs.length===1},
-    {text:`Jetzt bist du nur noch Kapsel + Hitzeschild + Fallschirm. 👍<br><br>
-      Der <b>Hitzeschild zeigt nach unten</b> – also muss die Kapsel <b>gegen die
-      Flugrichtung</b> zeigen: Drücke <b>[T]</b> bis <b>SAS: RETROGRADE</b>.`,
+    {text:`Jetzt bist du nur noch Kapsel + Steuerdüsen + Hitzeschild + Fallschirm. 👍<br><br>
+      Der <b>Hitzeschild sitzt ganz unten</b> und ist damit das einzige Teil, das den
+      Feuerball abbekommen darf – also muss die Kapsel <b>gegen die Flugrichtung</b>
+      zeigen: Drücke <b>[T]</b> bis <b>SAS: RETROGRADE</b>.`,
      check:(o,F)=>F.sas==="retro"},
     {text:`Perfekt ausgerichtet! Warte nun auf die Atmosphäre (Zeitraffer <b>[.]</b>,
       bei Bedarf [,] zurück).<br><br>
@@ -165,7 +170,7 @@ const TUTORIALS = [
      Hitzeschild voraus → unter 5 km Fallschirm</b>. Ohne Schild = 💥, ohne
      Retrograde-Ausrichtung riskierst du die Crew. Jetzt bist du bereit für echte Orbit-Missionen!`},
   {id:"burns", icon:"🧭", title:"Burn-Manöver & SAS verstehen", sub:"Prograde, Retrograde & Co. – die Sprache der Raumfahrt.",
-   scenario:{stack:["chute","pod","shield","rcs","fin","tankM","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:100000}},
+   scenario:{stack:["chute","pod","rcs","shield","decoupler","fin","tankM","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:100000}},
    steps:[
     {text:`Du bist im 100-km-Orbit. Auf dem <b>Navball</b> siehst du das grüne Symbol:
       das ist <b>PROGRADE</b> – die Richtung, in die du gerade fliegst.<br><br>
@@ -242,7 +247,7 @@ const TUTORIALS = [
      Bahnneigung. In der Karriere warten Orbit-Missionen mit genau solchen Zielringen!`},
 
   {id:"evatut", icon:"🧑‍🚀", title:"Außeneinsatz (EVA)", sub:"Aussteigen, schweben, sicher zurückkommen.",
-   scenario:{stack:["chute","pod","shield","rcs","fin","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:120000}},
+   scenario:{stack:["chute","pod","rcs","shield","decoupler","fin","tankM","engVac"], orbit:{body:"LEIBNIZ", alt:120000}},
    steps:[
     {text:`Du bist im 120-km-Orbit – Zeit für den berühmtesten Moment der Raumfahrt:
       den <b>Weltraumspaziergang</b>!<br><br>

@@ -1814,6 +1814,26 @@ Was passiert, wenn ein Triebwerk auf den Boden zielt oder ein Stiefel ihn berüh
     versprochen, die der Flug nicht hält. Reihenfolge: erst die im VAB handverlesenen
     Namen (`Game.crewPick`), dann Rollen-Rotation pilot→sci→ing nach wenigsten Flügen.
     `Game.roster` wird dabei NICHT verändert (`free` ist eine Kopie).
+  - ⚠️⚠️ **🚪 `Game.crewAuto` = false lässt Plätze WIRKLICH frei** (August 2026): Die
+    Rotation füllte vorher IMMER bis zur letzten Koje auf – wer im VAB alle Namen
+    abwählte oder nur zwei von drei nahm, bekam den Rest trotzdem dazugesetzt. Damit
+    ließ sich kein einziger Sitz freihalten (Bug-Report Simon, beim Anlauf auf die
+    Rettungsmission): Man fliegt zu einem Wrack, um jemanden MITZUNEHMEN, und startet
+    zwangsläufig mit vollem Schiff. Genauso wenig ging der unbemannte Testflug einer
+    bemannten Rakete – bei SpaceX ist genau das der Normalfall.
+    Schalter: `VAB.toggleCrewAuto()`, Zeile »🚪 Freie Plätze auffüllen« direkt unter der
+    Namensliste; **Default AN**, wer ihn nie anfasst merkt nichts. `migrateGame` setzt
+    ihn für Bestands-Saves auf true (das war ihr bisheriges Verhalten).
+    ⚠️ Der Notnagel »🧑‍🚀 Gast (Kader erschöpft!)« in `Flight.start` greift nur noch bei
+    `crewAuto !== false` – bei »frei lassen« ist die leere Kabine die ABSICHT, ein
+    herbeigezauberter Gast würde sie wieder zunageln. Verifiziert (3-Sitzer):
+    auto AN ohne Auswahl → 3/3 · auto AN + 1 gewählt → 3/3 · **auto AUS ohne Auswahl →
+    0/3, Start unbemannt** · auto AUS + 1 → 1/3 · auto AUS + 4 gewählt → 3/3 (Deckel
+    hält) · auto AN mit erschöpftem Kader → weiterhin der Gast.
+    ⚠️ **`checkRescue` prüft BEWUSST keine freien Sitze** – wer voll besetzt ankommt,
+    nimmt trotzdem mit (sonst wäre eine Einsitzer-Kapsel nie ein Rettungsfahrzeug und
+    ein langer Anflug endete an einer Zahl). Der freie Platz ist damit eine Entscheidung
+    fürs Rollenspiel, kein Tor.
 ### 🧳 Weltraumtourismus (`ROLES.tourist` / `TOURIST_FEE` / `touristBonus`)
 Zwei zahlende Gäste im Kader: **Dennis** und **Anousheh** – benannt nach den echten
 ersten Weltraumtouristen (Dennis Tito 2001, Anousheh Ansari 2006). Sie bringen **Geld
@@ -2147,7 +2167,7 @@ Statt einfarbiger Kugel eine Photosphäre, alles analytisch (kein Texel Speicher
     `miss.length` – mit einem von zwei Panelen fehlt der Solarfarm genau ein Teil, dem
     Labormodul aber auch) und sagt, was genau fehlt.
 - ⚠️ **Der Frachtraum ist begrenzt** (`PARTS[..].bay` in kg, geprüft von `VAB.bayError` über `capError`): Starship **2500 kg** (≈ 11 »Werbefunk«), Tanker-Starship **0** – bei ihm sind da die Tanks, Satelliten stapeln sich (mit eigener Fehlermeldung abgelehnt). Vorher war die Kapazität unbegrenzt, weil Sats im Frachtraum weder Höhe noch Masse-Limit sahen. Füllstand steht als Sektion »Frachtraum« im VAB-Info-Panel.
-- **Crew-Auswahl im VAB:** Karriere + bemannter Stack → Sektion »Crew-Auswahl (n/cap)« im Info-Panel (`VAB.toggleCrew`, `Game.crewPick`, migrateGame legt Array an; gestrandete ausgegraut). `Flight.start` besetzt ERST die gewählten Namen, Restplätze wie gehabt automatisch (Rollen-Rotation). crewPick wird beim Rendern um nicht-bereite Namen bereinigt.
+- **Crew-Auswahl im VAB:** Karriere + bemannter Stack → Sektion »Crew-Auswahl (n/cap)« im Info-Panel (`VAB.toggleCrew`, `Game.crewPick`, migrateGame legt Array an; gestrandete ausgegraut). `Flight.start` besetzt ERST die gewählten Namen, Restplätze automatisch (Rollen-Rotation) – **außer der Schalter »🚪 Freie Plätze auffüllen« steht auf NEIN** (`Game.crewAuto`, s. »Crew-Kader«: dann fliegen exakt die angeklickten Namen, notfalls niemand). Die Überschrift zeigt in dem Fall »(n/cap – k frei)«. crewPick wird beim Rendern um nicht-bereite Namen bereinigt.
 
 ## Kleinkörper, Zielorbits & Synchronbahn (GEO)
 - **Asteroiden/Meteoroid:** `ASTEROIDS` (astGauss »Gauß« 1.72e10 · astEmmy »Emmy« 2.9e10 · metHalley »Halley« 9.2e9, alle geneigt 7–14°; Namen = Wissenschaftler wie bei den Planeten) + `asteroidPos(a,t)`. ⚠️ BEWUSST keine echten Körper: keine Gravitation/SOI, NICHT in MOONS/GRAV_BODIES – nur On-Rails-Punkte. Flug-Szene: `Flight.astObjs` (Fels-Mesh mit Vertex-Noise, Kartenmarker, Sonnen-Bahnlinie; in init()). **Scan** `checkAsteroids()` läuft pro `step`-**Substep** (sonst verpasst hoher Warp den Vorbeiflug!): < `AST_SCAN_DIST` (1000 km) → Karriere `Game.asteroidsScanned` (+Sci, migrateGame legt Array an), Sandbox `Flight._astDone`. HUD rechts zeigt den nächsten ungescannten (< 5e8 m). Universum-2D: gestrichelte Bahnen + Dots (`uniR()` = stückweise lineare Radius-Interpolation zwischen den Anker-Planeten) + Info-Karten in `renderUniverse`. Missionen ast1/comet1/astAll (`s.asteroids`, jetzt 4 Körper). Dazu der **Komet »Whipple«** mit `ecc` – s. eigener Abschnitt bei den Himmelskörpern.
@@ -3039,8 +3059,8 @@ Superheavy** eine zweite, grüne Zeile »♻️ mit Bergung« samt Verlust und L
   - **Die Kette:** Sutton-Graves `q̇ = 1,74e-4·√(ρ/Rn)·v³` → Strahlungsgleichgewicht `T = (q̇/σε)^¼` → Haut folgt mit echter Wärmebilanz `dT/dt = (σε/C)(T_eq⁴ − T⁴)` → Schaden nur ÜBER der Materialgrenze: `heatDmg += (T−limit)/HEAT.dmgK·dt`. Bei 1 bricht das Schiff auseinander (`burnUp`, s. u.). Reset in `start()`.
   - ⚠️⚠️ **`q̇` ist EXAKT die Formel des Windkanals** (`CFD.aero`, Modus »reentry«) – Kanal und Flug sagen damit endlich dasselbe, und `CFD.aero` liefert seine Materialgrenze ebenfalls aus `HEAT`. ⚠️ Der Kanal zeigt aber bewusst **kein ✅/☠️ an seiner Referenzzahl**: Er rechnet eine feste Lage (2300 m/s in 40 km, Heck voran), der echte Flug taucht tiefer ein – dieselbe ungeschützte Kapsel kommt im Kanal auf 548 °C, im Flug auf 821 °C. Ein Häkchen hätte »hält« behauptet, wo der Flug zerfällt.
   - ⚠️⚠️ **Die Materialgrenzen sind echte Werkstoffwerte, keine Balancing-Zahlen:** `bare` **500** °C (Alu-Leichtbau – verliert ab 200 °C rapide Festigkeit, Schmelzpunkt ~640 °C; deshalb braucht jede Rakete einen Schild) · `steel` 820 °C (Starship-Edelstahl – deshalb baut SpaceX daraus) · `tiles` 1500 °C (Keramikkacheln, NUR am Bauch) · `shield` 2400 °C (ablativ). ⚠️ Sie sind auf **Leibniz'** Verhältnisse geprüft (Orbitalgeschwindigkeit ~2400 m/s); `v³` reagiert extrem empfindlich, ein anderer Planet braucht eine Neumessung. ⚠️ `bare` stand zuerst auf 550 – ausschlaggebend für die Korrektur war eine Messung: Eine Kapsel MIT Schild, aber verkehrt herum, landete damit auf `heatDmg` **0,91…0,97**, überlebte also mit 97 % verbrannter Struktur rein zufällig. Ein didaktisch wichtiger Fall darf nicht an einer 3-%-Marge hängen.
-  - ⚠️⚠️ **EIN HITZESCHILD SCHÜTZT NUR, WENN ER IM WIND STEHT** (`HEAT.shadow` = 8 m): `heatState` summiert die Bauhöhe zwischen dem angeströmten ENDE (`nose·wDir` entscheidet, ob Nase oder Heck voran) und dem Schild; liegt mehr davor, gilt `bare` und `kind` wird `shieldWrong`. Vorher genügte es, dass irgendwo im Stapel ein `shield`-Teil steckt – **in BEIDEN Modellen, dem alten wie dem neuen**. Damit war das Wiedereintritts-Tutorial folgenlos: Es sagt »die verbrauchte Antriebsstufe hat keinen Hitzeschutz, trenne sie ab« und »ohne Retrograde-Ausrichtung riskierst du die Crew«, aber man konnte mit voller Stufe und Nase voran durchfliegen (Bug-Report Simon). ⚠️ **Das war KEINE Regression des Umbaus** – der alte Algorithmus, auf derselben Bahn parallel mitintegriert, lieferte in allen vier Spielweisen ebenfalls `heatDmg` 0,00. Gemessene Bauhöhe vor dem Schild: korrekt getrennt und retrograd **2,5 m** (der RCS-Ring darunter), Stufe noch dran **42 m**, Nase voran **19 m**. Die 8 m lassen ein bis zwei Kleinteile durch (RCS 2,5 · Batterie 5 · Andockring 3 · Trenner 2,5 – zwei davon rissen die zuerst gesetzten 5 m schon) und trennen trotzdem klar von einer Stufe. ⚠️ Quer angeströmt (`along < 0,35`) deckt der Schild gar nichts ab – ein taumelndes Schiff ist ungeschützt, und genau deshalb dreht die passive Aero-Stabilisierung retrograde. Der Stumpfheits-Bonus im Nasenradius hängt ebenfalls an `shieldOk`.
-  - ⚠️⚠️ **Dazu gehört zwingend der Warnkasten in der MONTAGEHALLE** (`VAB.renderInfo`, »Der Hitzeschild ist nach unten verdeckt«) – sonst ist die Regel eine **Sackgasse**: Wer keinen Stufentrenner unter dem Schild hat, kann die Stufe im Flug gar nicht abwerfen und merkt das erst beim Wiedereintritt. Gerechnet wird, was nach dem letzten Abwurf übrig bleibt (bis zur nächsten `isStageBreak`-Grenze). Verifiziert: richtig gebaut (Trenner unter dem Schild) und »+RCS unter dem Schild« → keine Warnung · Schild über der eigenen Oberstufe → »verdeckt (40 m)«. ⚠️ Die Tutorial-Szenarien `orbit`, `burns` und `evatut` tragen den Schild tatsächlich über ihrer Oberstufe – **bewusst nicht geändert**: Keines verlangt eine Rückkehr, und ein Umbau verschöbe Masse, Δv und Stufenzahl.
+  - ⚠️⚠️ **EIN HITZESCHILD SCHÜTZT NUR, WENN ER IM WIND STEHT** (`HEAT.shadow` = 8 m): `heatState` summiert die Bauhöhe zwischen dem angeströmten ENDE (`nose·wDir` entscheidet, ob Nase oder Heck voran) und dem Schild; liegt mehr davor, gilt `bare` und `kind` wird `shieldWrong`. Vorher genügte es, dass irgendwo im Stapel ein `shield`-Teil steckt – **in BEIDEN Modellen, dem alten wie dem neuen**. Damit war das Wiedereintritts-Tutorial folgenlos: Es sagt »die verbrauchte Antriebsstufe hat keinen Hitzeschutz, trenne sie ab« und »ohne Retrograde-Ausrichtung riskierst du die Crew«, aber man konnte mit voller Stufe und Nase voran durchfliegen (Bug-Report Simon). ⚠️ **Das war KEINE Regression des Umbaus** – der alte Algorithmus, auf derselben Bahn parallel mitintegriert, lieferte in allen vier Spielweisen ebenfalls `heatDmg` 0,00. Gemessene Bauhöhe vor dem Schild: korrekt getrennt und retrograd **2,5 m** (damals lag der RCS-Ring unter dem Schild – seit August 2026 sitzt er im Tutorial darüber, also **0 m**), Stufe noch dran **42 m**, Nase voran **19 m**. Die 8 m lassen ein bis zwei Kleinteile durch (RCS 2,5 · Batterie 5 · Andockring 3 · Trenner 2,5 – zwei davon rissen die zuerst gesetzten 5 m schon) und trennen trotzdem klar von einer Stufe. ⚠️ Quer angeströmt (`along < 0,35`) deckt der Schild gar nichts ab – ein taumelndes Schiff ist ungeschützt, und genau deshalb dreht die passive Aero-Stabilisierung retrograde. Der Stumpfheits-Bonus im Nasenradius hängt ebenfalls an `shieldOk`.
+  - ⚠️⚠️ **Dazu gehört zwingend der Warnkasten in der MONTAGEHALLE** (`VAB.renderInfo`, »Der Hitzeschild ist nach unten verdeckt«) – sonst ist die Regel eine **Sackgasse**: Wer keinen Stufentrenner unter dem Schild hat, kann die Stufe im Flug gar nicht abwerfen und merkt das erst beim Wiedereintritt. Gerechnet wird, was nach dem letzten Abwurf übrig bleibt (bis zur nächsten `isStageBreak`-Grenze). Verifiziert: richtig gebaut (Trenner unter dem Schild) und »+RCS unter dem Schild« → keine Warnung · Schild über der eigenen Oberstufe → »verdeckt (40 m)«. ⚠️⚠️ **Die vier Tutorial-Bauten mit Schild sind im August 2026 umgebaut worden** (Wunsch Simon: »bitte bei den betroffenen Tutorials das so anpassen, dass das Hitzeschild in die Atmo zeigt, der Build ist bissel verbaut«) – s. »Tutorial-Bauten: der Schild gehört ganz nach unten«. Vorher hing bei `reentry` der RCS-Ring UNTER dem Schild (2,5 m, also unter der 8-m-Grenze: es überlebte, sah aber falsch aus), und `orbit`/`burns`/`evatut` trugen den Schild über ihrer kompletten Oberstufe. Der frühere Vermerk »bewusst nicht geändert« galt, solange keines dieser Tutorials eine Rückkehr verlangte – der `done`-Text von `orbit` verspricht sie aber ausdrücklich, und **nachgemessen zerfiel genau dieser Bau** (`shieldWrong`, Schaden 1,00).
   - ⚠️⚠️ **Die THERMISCHE TRÄGHEIT ist der Grund, warum spätes [C] noch rettet.** `HEAT.k = σε/C = 1,15e-11` entspricht C ≈ 4,2 kJ/(m²K), also gut 8 kg/m² Blech – eine Rakete ist eine Blechdose. Die T⁴-Rückkopplung macht das Abkühlen bei Rotglut von selbst schnell und knapp über Umgebungstemperatur langsam. Gemessenes **Reaktionsfenster ab der ersten Grenzüberschreitung: rund 75 s** (Ap 133 / Pe 20 km, Nase voran: [C] nach 0 s → Schaden 0,00 · 20 s → 0,16 · 45 s → 0,59 · 60 s → 0,91, alle gerettet · 90 s → Zerfall). ⚠️ Der Schritt wird auf das Gleichgewicht geklemmt (`if(|dT|>|gap|) dT = gap`), sonst schwingt er im Zeitraffer über. Verifiziert über dt 0,05 → 1,3 s: Spitzentemperatur 1030 → 1031 °C, Ergebnis identisch.
   - ⚠️⚠️ **Der Nasenradius trägt die Orientierung – es gibt KEINEN Autopilot-Sonderfall mehr.** `Rn = rmax·(0,25 + 1,25·(1−cos²α))·(Schild ? 1,8 : 1)`: Ein quer liegender Rumpf ist stumpf (die Stoßfront steht weit vor ihm, die Hitze bleibt in der Luft), ein längs angeströmter spitz – deshalb legt sich das echte Starship quer und hat jede Kapsel einen flachen Boden. Die Kachel-Grenze läuft stetig mit `smoothstep(Bauch·Wind, −0,05, 0,35)` von `steel` nach `tiles`. **Der frühere Zweig »`belly.state==="flop"` zählt auch« ist ersatzlos weg** (er war nötig, weil der alte Test `Bauch·Wind > 0,5` verlangte, im flachen Eintritt aber nur 0,10 anliegt). Genau das war Simons Wunsch: Wer von Hand richtig hinlegt, ist genauso geschützt. Verifiziert: Bauch im Wind **von Hand, ohne [C]**, Pe 40/30/15 km → 737/769/810 °C, Schaden **0,00**; [C] bei 70/60/50/40/32 km → alle 0,00.
   - **Regression der didaktischen Aussagen** (Spitzentemperatur / Ergebnis, Stand nach der `bare`-Korrektur): Kapsel + Schild 640 °C heil · Kapsel ohne Schild 797 °C zerfällt · leichte Sonde ohne Schild aus 500 km 881 °C zerfällt (der alte »kam heil durch«-Bug bleibt gefixt) · Rückkehr aus 5000 km mit Schild 829 °C heil · Aerobraking Pe 55 km 673 °C zerfällt · Pe 65 km zerfällt nach 13 h Spielzeit (Schlupfloch bleibt zu) · **suborbitaler Hüpfer 27 °C, Schaden 0,00** · **normaler Aufstieg in den Orbit 116 °C, Schaden 0,00** · Starship Nase voran 1030 °C zerfällt · **Starship Bauchlage 637 °C gelandet**.
@@ -3280,6 +3300,46 @@ Reaktionsräder und darf nicht pusten (verifiziert: 0 Partikel, Zischen 0).
   `setRcsHiss` steigt bei unverändertem Pegel früh aus; der SFX-Regler muss `_rcsWant`
   deshalb vorher auf `null` setzen, sonst greift er erst beim nächsten Wechsel.
 - Tutorials: `Tut.start(id)` erzwingt Sandbox + ∞-Strom; Szenario: `stack`, `orbit:{body,alt,pe?}` oder `nearStation:<m hinter Station>`; Checks `check(o,F)` laufen pro Frame.
+
+### ⚠️⚠️ Tutorial-Bauten: der Schild gehört GANZ nach unten (August 2026)
+Vier Szenarien tragen einen Hitzeschild – und in allen vieren stand etwas davor
+(Bug-Report Simon mit Screenshot aus »Wiedereintritt überleben«: »zwischen Trenner
+und Schild sitzt noch ein Licht 😃 … mit dem Build sollte das eigentlich nicht
+überleben, tut es aber«; gemeint war der RCS-Ring). Ein Tutorial ist die Vorlage,
+nach der die AG später selbst baut – dann muss der Bau auch stimmen.
+Die Regel für JEDEN neuen Szenario-Stack: **unter dem `shield` folgt sofort die
+Stufengrenze** (`decoupler`), sonst hängt beim Wiedereintritt etwas anderes im Wind.
+| Tutorial | vorher | nachher |
+|---|---|---|
+| `orbit` | …pod, **shield, rcs**, tankM, engVac, decoupler… | …pod, **rcs, shield, decoupler**, tankM, engVac, decoupler… |
+| `reentry` | …pod, **shield, rcs**, decoupler… | …pod, **rcs, shield**, decoupler… |
+| `burns` | …pod, **shield, rcs**, fin, tankM, tankM, engVac | …pod, **rcs, shield, decoupler**, fin, tankM, tankM, engVac |
+| `evatut` | …pod, **shield, rcs**, fin, tankM, engVac | …pod, **rcs, shield, decoupler**, fin, tankM, engVac |
+- ⚠️⚠️ **Bei `orbit` war es ein ECHTER Fehler, nicht nur Optik:** Sein `done`-Text
+  verspricht den Heimweg (»dein Hitzeschild übersteht das Feuer des Wiedereintritts«),
+  der Schild saß aber über Tank UND Triebwerk, **ohne Trenner dazwischen** – man konnte
+  die Stufe gar nicht abwerfen. Nachgemessen auf derselben Bahn (75 km, Pe 28 km,
+  retrograde): vorher `shieldWrong`, 715 °C, **Schaden 1,00 → zerfallen**; nachher
+  `shield`, 597 °C, Schaden 0,00 → **gelandet**. Der `done`-Text nennt jetzt den
+  Stufenabwurf als ersten Schritt. Die VAB-Warnung »Der Hitzeschild ist nach unten
+  verdeckt« hatte diesen Bau übrigens die ganze Zeit angemeckert – nur baut ein
+  Tutorial seinen Stack am VAB vorbei.
+- ⚠️ **Bei `reentry` blieb das ERGEBNIS gleich** (2,5 m Ring liegen unter `HEAT.shadow`
+  = 8 m): vorher wie nachher 597 °C und Schaden 0,00. Verändert hat sich das BILD –
+  und genau darum ging es: Der Schild ist jetzt wirklich das erste Teil im Feuer.
+- ⚠️ `burns` und `evatut` kommen im Tutorial nie zurück; ihr Schild war reine Zierde
+  und ohne Trenner sogar tödlich. Mit dem Trennring sind beide Bauten jetzt
+  heimflugfähig (verifiziert: beide landen, 597 °C, Schaden 0,00).
+- **Kosten des Umbaus:** ein zusätzlicher Stufentrenner (50 kg) je Bau. Bei `orbit`
+  gemessen: Gesamtmasse 19,37 → 19,42 t, Δv **2456 + 2849 = 5305 → 2446 + 2805 =
+  5251 m/s** (Orbit braucht ~3400), TWR 3,16 → 3,15. Aus »zweistufig« werden formal
+  drei Stufen (die dritte ist die antriebslose Rückkehrkapsel) – der Einstiegstext
+  sagt das jetzt so.
+- **Die didaktische Tabelle von `reentry` steht unverändert** (Spitzentemperatur /
+  Zustand / Ergebnis): Stufe dran + prograde 713 °C `shieldWrong` zerfällt · Stufe dran
+  + retrograde 713 °C zerfällt · getrennt + retrograde 597 °C `shield` heil · getrennt +
+  SAS AUS 597 °C heil (die passive Aero-Stabilisierung dreht die Kapsel schildvoraus) ·
+  getrennt, aber aktiv falsch herum gehalten 679 °C zerfällt.
 - Admin-Cam: `AdminCam` (eigene Three-Szene, echte Ephemeriden, Fokus-Buttons, Zeitraffer) – Vollbild aus dem Universum-Screen. Start-Zeitraffer `speedI:0` = **1 min/s** (mit 1 h/s wirbelten die inneren Planeten los, bevor man überhaupt hingesehen hat). ⚠️ **Die Bahnhof-Marker hängen als KINDER am Leibniz-Mesh** und erben dessen sichtbare Drehung (`rotation.y` in `frame()`); als Szenen-Kinder auf `padDir(p)·R` blieben sie stur im Weltraum-Frame stehen und wanderten über fremde Kontinente. Für die Physik sind die Rampen weiterhin inertial fix – die Admin-Cam ist ein Schaukasten, kein Simulationsschritt. Die Station bleibt Szenen-Kind (echter Orbit, on rails). ⚠️ **Ambient + PointLight zusammen unter 1,5 halten** (jetzt 0,30 + 1,12): Mit den alten 0,45 + 1,5 = 1,95 brannte alles mit einer Albedo über ~0,5 zu reinem Weiß aus – Leibniz' Gebirge sah aus, als hätte jemand mit Tipp-Ex Adern über die Kontinente gezogen, und auf Newtons Eiswelt war überhaupt keine Struktur mehr zu sehen.
 - localStorage: `lmgAutoSave`, `lmgMusic`, `lmgSettings` (Grafik/Lautstärke, s. Optionen-Abschnitt), `lmgLoadedOnce`, `lmgHint_*`, `tutsDone` im Save, `lmgRockets` (💾/📂-Hangar: gespeicherte Raketen `{name,stack}`; Laden in Karriere nur mit erforschten Teilen).
 - ⚠️⚠️ **Solarstrom gibt es NUR im Sonnenlicht** (`Flight.sunlit()`, Faktor 0…1 auf die

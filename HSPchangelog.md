@@ -2468,8 +2468,10 @@ schlicht das Objekt.
 
 ### Fix: die Mission bekommt ein Ziel
 
-**Neuer LOST_CREW-Eintrag `lost0` mit Flag `first:true`** – Nele Brandt, Ingenieurin,
-28 XP, **180-km-Kreisbahn**, Prämie 1000 🪙. Sie ist das Ziel von `rescue1` selbst und
+**Neuer LOST_CREW-Eintrag `lost0` mit Flag `first:true`** – Anja Lehmann,
+Wissenschaftlerin, 28 XP, **180-km-Kreisbahn**, Prämie 1000 🪙.
+(⚠️ Name und Rolle sind am 12.8. geändert worden, s. Eintrag »Freie Plätze …« unten –
+hier steht schon der aktuelle Stand.) Sie ist das Ziel von `rescue1` selbst und
 deshalb der einzige Eintrag, der schon **vor** der Mission im Orbit treibt.
 
 ⚠️ Die 180 km liegen bewusst dicht über der Station (100 km): Wer `dock1` geschafft hat –
@@ -2650,6 +2652,10 @@ ihrer eigenen Oberstufe – **bewusst NICHT geändert**: Keines davon verlangt e
 (nachgeprüft: nur `first`, `land`, `reentry`, `launchwindow` und `starship` haben `landed`
 im Check), und ein Umbau der Stacks würde Masse, Δv und Stufenzahl verschieben.
 
+> ⚠️⚠️ **ÜBERHOLT vom Eintrag 2026-08-12 (4) unten**: Die vier Tutorial-Stacks mit Schild
+> sind inzwischen doch umgebaut worden (Wunsch Simon). Beim Übertragen nach HSP gleich
+> die neuen Stacks nehmen – dieser Absatz ist nur noch Begründungshistorie.
+
 ### Gemessen (nachher)
 
 **Wiedereintritts-Tutorial, alle Spielweisen:**
@@ -2692,3 +2698,126 @@ Tutorial-Stacks ohne Fehler, 62 Missionen, keine Konsolenfehler.
   Sackgasse.
 - Die 8 m sind aus den BAUTEILHÖHEN abgeleitet – bei anderen Teilemaßen neu messen: Sie muss
   über »ein bis zwei Kleinteile« und deutlich unter »eine Stufe« liegen.
+
+---
+
+## 2026-08-12 (4) – Freie Plätze auf bemannten Schiffen · Anja Lehmann · Tutorial-Bauten mit Schild
+
+Drei Punkte aus einem Bug-Report von Simon (der dritte mit Screenshot aus dem
+Wiedereintritts-Tutorial). Alles in `index.html`, Punkt 3 zusätzlich in `tutorials.js`.
+
+### 1. 🚪 Freie Sitzplätze bleiben frei (`Game.crewAuto`) – BUGFIX
+
+**Symptom:** »Man kann gerade keine Plätze auf Crew-Schiffen freilassen. Wenn ich alle
+Astronauten im Hangar abwähle oder weniger als max capacity, dann füllt er die Plätze
+automatisch auf.«
+
+**Ursache:** `pickCrewFor(stack)` nahm erst die handverlesenen Namen aus `Game.crewPick`
+und füllte danach **immer** über die Rollen-Rotation bis `crewCapacity` auf. Es gab keinen
+Weg, einen Sitz frei zu halten – ausgerechnet für die **Rettungsmission**, bei der man ja
+hinfliegt, um jemanden mitzunehmen. Genauso wenig ging der unbemannte Testflug einer
+bemannten Rakete (bei SpaceX der Normalfall).
+
+**Fix:** neues Spielstand-Feld **`Game.crewAuto`** (Default `true`).
+
+```js
+// pickCrewFor(), direkt NACH der Schleife über Game.crewPick und VOR der Rollen-Rotation:
+if(Game.crewAuto === false) return out;
+```
+
+Dazu:
+
+- `newGame()`: `crewAuto:true` · `migrateGame()`:
+  `if(typeof Game.crewAuto !== "boolean") Game.crewAuto = true;`
+  (Bestands-Saves kannten nur das automatische Auffüllen – das bleibt ihr Verhalten.)
+- **`VAB.toggleCrewAuto()`** + eine anklickbare Zeile »🚪 Freie Plätze auffüllen —
+  automatisch / NEIN – frei lassen« direkt unter der Namensliste in `VAB.renderInfo()`.
+  Überschrift zeigt bei »NEIN« zusätzlich die Zahl der freien Sitze: `(1/3 – 2 frei)`.
+- Der Hilfetext darunter wechselt mit dem Schalter und nennt bei »automatisch« den Grund,
+  warum man ihn ausschalten will (🆘 Rettung / unbemannter Testflug).
+- ⚠️ **`Flight.start`:** Der Notnagel `if(!this.crew.length) this.crew =
+  ["🧑‍🚀 Gast (Kader erschöpft!)"]` gilt jetzt nur noch bei `Game.crewAuto !== false` –
+  bei »frei lassen« ist die leere Kabine die ABSICHT, ein herbeigezauberter Gast würde sie
+  wieder zunageln.
+- Missionstext `rescue1` weist auf den Schalter hin.
+
+**Verifiziert** (Kapsel »Leibniz II«, 3 Sitze, Karriere):
+
+| Schalter | angeklickt | fliegt mit |
+|---|---|---|
+| automatisch | – | 3/3 (Alex, Gül, Fynn) |
+| automatisch | Gül | 3/3 (Gül, Ilias, Fynn) |
+| **frei lassen** | – | **0/3 – Start unbemannt** |
+| **frei lassen** | Gül | **1/3** |
+| **frei lassen** | 4 Namen | 3/3 (Kapazitätsdeckel hält) |
+| automatisch, Kader erschöpft | – | weiterhin »Gast (Kader erschöpft!)« |
+
+Ganze Rettungskette gegengeprüft: Start mit 1 von 3 Sitzen → Wrack auf 20 m → Crew
+danach `[🧑‍✈️ Alex, 🆘 Anja Lehmann]`.
+
+⚠️ **Bewusst NICHT geändert:** `checkRescue()` prüft weiterhin keine freien Sitze. Sonst
+wäre eine Einsitzer-Kapsel nie ein Rettungsfahrzeug, und ein langer Anflug endete
+kommentarlos an einer Zahl. Der freie Platz ist eine Entscheidung fürs Rollenspiel, kein Tor.
+
+### 2. `lost0` heißt jetzt Anja Lehmann und ist Wissenschaftlerin
+
+Reine Umbenennung auf Wunsch von Simon (`LOST_CREW`, Eintrag `first:true`):
+`name:"Nele Brandt", role:"ing"` → **`name:"Anja Lehmann", role:"sci"`**, `xp` bleibt 28
+(= Veteran*in, Level 4). Story von »Flugingenieurin« auf »Forschungsleiterin« umgeschrieben,
+Name auch im Missionstext `rescue1` ersetzt. Sonst nichts – die Mechanik hängt an `id`,
+nicht am Namen. (In HSP ohnehin ein eigener Name; nur die Rolle `sci` übernehmen.)
+
+### 3. Der Hitzeschild gehört ganz nach unten – vier Tutorial-Bauten
+
+**Symptom:** »Bei Wiedereintritt sitzt zwischen Trenner und Schild noch ein Licht 😃 – das
+ergibt alles nicht so viel Sinn, weil das mit dem Build eigentlich nicht überleben sollte,
+tut es aber.« (Gemeint war der RCS-Ring.)
+
+**Ursache:** `VAB.segments()` teilt **nach** dem Stufentrenner, der Trenner gehört also zur
+UNTEREN Stufe. Im Stack `chute,pod,shield,rcs,decoupler,…` blieb nach der Trennung
+`chute+pod+shield+rcs` übrig – der Ring hing damit **unter** dem Schild. 2,5 m liegen unter
+`HEAT.shadow` (8 m), es überlebte also korrekt, sah aber falsch aus.
+
+**Fix – Regel für jeden Szenario-Stack: unter dem `shield` folgt sofort die Stufengrenze.**
+
+| Tutorial | vorher | nachher |
+|---|---|---|
+| `orbit` | `chute,pod,`**`shield,rcs`**`,tankM,engVac,decoupler,inter,fin,tankL,tankL,engMain` | `chute,pod,`**`rcs,shield,decoupler`**`,tankM,engVac,decoupler,inter,fin,tankL,tankL,engMain` |
+| `reentry` | `chute,pod,`**`shield,rcs`**`,decoupler,fin,tankM,engVac` | `chute,pod,`**`rcs,shield`**`,decoupler,fin,tankM,engVac` |
+| `burns` | `chute,pod,`**`shield,rcs`**`,fin,tankM,tankM,engVac` | `chute,pod,`**`rcs,shield,decoupler`**`,fin,tankM,tankM,engVac` |
+| `evatut` | `chute,pod,`**`shield,rcs`**`,fin,tankM,engVac` | `chute,pod,`**`rcs,shield,decoupler`**`,fin,tankM,engVac` |
+
+⚠️⚠️ **Bei `orbit` war es ein ECHTER Fehler, nicht nur Optik:** Sein `done`-Text verspricht
+den Heimweg (»dein Hitzeschild übersteht das Feuer des Wiedereintritts«), der Schild saß aber
+über Tank UND Triebwerk **ohne Trenner dazwischen** – die Stufe ließ sich gar nicht abwerfen.
+Gemessen auf derselben Bahn (75 km, Pe 28 km, SAS retrograde):
+
+| Bau | Zustand | Spitzentemp. | Schaden | Ergebnis |
+|---|---|---|---|---|
+| `orbit` vorher (Stufe hängt unter dem Schild) | `shieldWrong` | 715 °C | **1,00** | **zerfällt** |
+| `orbit` nachher (beide Stufen abgeworfen) | `shield` | 597 °C | 0,00 | **gelandet** |
+| `reentry` vorher / nachher | `shield` | 597 °C | 0,00 | identisch heil |
+| `burns` / `evatut` nachher | `shield` | 597 °C | 0,00 | gelandet |
+
+Kosten: ein Stufentrenner (50 kg) je Bau. Bei `orbit` gemessen 19,37 → 19,42 t,
+Δv 2456 + 2849 = **5305** → 2446 + 2805 = **5251 m/s** (Orbit braucht ~3400), TWR 3,16 → 3,15;
+formal drei statt zwei Stufen (die dritte ist die antriebslose Rückkehrkapsel).
+
+**Texte mitgezogen:** Einstiegstext von `orbit` (nennt Schild + eigenen Trennring),
+`done` von `orbit` (Stufenabwurf ist jetzt der erste Schritt des Heimwegs), Schritt 2 von
+`reentry` (»Kapsel + Steuerdüsen + Hitzeschild + Fallschirm«, Schild sitzt ganz unten).
+
+**Die didaktische Tabelle von `reentry` steht unverändert:** Stufe dran + prograde 713 °C
+`shieldWrong` zerfällt · Stufe dran + retrograde 713 °C zerfällt · getrennt + retrograde
+597 °C `shield` heil · getrennt + SAS AUS 597 °C heil (passive Aero-Stabilisierung dreht die
+Kapsel schildvoraus) · getrennt, aber aktiv falsch herum gehalten 679 °C zerfällt.
+
+### Beim Übertragen nach HSP beachten
+
+- Punkt 1 ist reine Logik + UI-Text: `crewAuto`-Guard in `pickCrewFor`, Default in
+  `newGame`/`migrateGame`, Schalter im VAB, Guard am »Kader erschöpft«-Notnagel.
+- Punkt 3 hängt an der Frage, auf welcher Seite der Stufentrenner steht. Wenn HSP
+  `segments()` gleich geblieben ist (Teilung NACH dem Trenner), gelten die Stacks 1:1;
+  sonst prüfen, was nach `stage()` wirklich übrig bleibt.
+- Alle 15 Tutorial-Stacks nach der Änderung gegengeprüft: `capError` überall null,
+  keine unbekannten Bauteil-IDs, Schild-Verdeckung in allen vier Bauten **0 m**.

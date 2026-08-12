@@ -2247,6 +2247,17 @@ function pickCrewFor(stack){
     const a = free.find(x=>x.name===n);
     if(a){ out.push(a); free.splice(free.indexOf(a),1); }
   }
+  /* ---------- 🚪 PLÄTZE FREI LASSEN (Game.crewAuto, August 2026) ----------
+     ⚠️⚠️ Vorher füllte die Rotation IMMER bis zur letzten Koje auf – wer im VAB
+     alle Namen abwählte oder nur zwei von drei nahm, bekam den Rest trotzdem
+     vom Bodenteam dazugesetzt. Damit ließ sich kein einziger Sitz freihalten
+     (Bug-Report Simon, beim Anlauf auf die Rettungsmission): Man fliegt zu
+     einem Wrack, um jemanden MITZUNEHMEN, und startet zwangsläufig mit vollem
+     Schiff. Genauso wenig ging ein unbemannter Testflug einer bemannten
+     Rakete – bei SpaceX ist genau das der Normalfall.
+     Der Schalter steht im VAB direkt unter der Namensliste und ist per Default
+     AN: Wer ihn nie anfasst, merkt von der Änderung nichts. */
+  if(Game.crewAuto === false) return out;
   /* ⚠️ Die Rotation füllt bewusst NUR mit pilot/sci/ing auf. Ein 🧳 Tourist ist
      ein zahlender Gast, kein Besatzungsmitglied – wer ihn mitnimmt, entscheidet
      sich in der Halle bewusst dafür und gibt dafür einen Arbeitsplatz her
@@ -2334,10 +2345,10 @@ const LOST_CREW = [
      `dock1` geschafft hat – die Voraussetzung von rescue1 –, kann genau dieses
      Rendezvous bereits fliegen. Das ist die Belohnung fürs Gelernte, kein neues
      Kunststück. */
-  {id:"lost0", name:"Nele Brandt", role:"ing", xp:28, alt:180000, cash:1000, first:true,
-   story:"Flugingenieurin der Vorgänger-AG. Ihre Kapsel kam nach dem Aussetzen eines "+
-         "Satelliten nicht mehr auf Kurs – seither kreist sie 80 km über der »Großen Pause« "+
-         "und hört jeden Funkspruch mit, den ihr dort oben wechselt."},
+  {id:"lost0", name:"Anja Lehmann", role:"sci", xp:28, alt:180000, cash:1000, first:true,
+   story:"Forschungsleiterin der Vorgänger-AG. Ihre Kapsel kam nach dem Aussetzen eines "+
+         "Satelliten nicht mehr auf Kurs – seither kreist sie 80 km über der »Großen Pause«, "+
+         "hört jeden Funkspruch mit, den ihr dort oben wechselt, und misst nebenbei weiter."},
   {id:"lost1", name:"Wanda Kirchhoff", role:"pilot", xp:25, alt:140000,  cash:1200,
    story:"Testpilotin der ersten Stunde. Ihre Oberstufe zündete nicht mehr – seitdem "+
          "kreist ihre Kapsel im tiefen Orbit und funkt jeden Morgen dasselbe Wetter."},
@@ -2633,8 +2644,9 @@ const HEAT = {
   shield:2400,             // ablativer Hitzeschild
   /* Wie viel Rumpf darf zwischen dem angeströmten Ende und dem Hitzeschild
      stehen, bevor er wirkungslos ist? (Meter – s. Flight.heatState.) Gemessen am
-     Wiedereintritts-Tutorial: korrekt getrennt und retrograd 2,5 m (der RCS-Ring
-     unter dem Schild), mit noch angehängter Antriebsstufe 42 m, Nase voran 19 m.
+     Wiedereintritts-Tutorial: korrekt getrennt und retrograd 2,5 m (damals lag der
+     RCS-Ring unter dem Schild – seit August 2026 sitzt er darüber, also 0 m),
+     mit noch angehängter Antriebsstufe 42 m, Nase voran 19 m.
      ⚠️ 8 statt der zuerst gesetzten 5: Unter einem Schild darf durchaus KLEINKRAM
      sitzen (RCS-Ring 2,5 · Batterie 5 · Andockring 3 · Trenner 2,5) – zwei davon
      rissen die 5-m-Grenze schon. 8 lässt ein bis zwei Kleinteile durch und trennt
@@ -2941,7 +2953,7 @@ const MISSIONS = [
    req:["modLab","modSolar"], check:s=>s.modsNew.includes("modFunk")},
   {id:"anomaly1",name:"Entdecker*in", desc:"Irgendwo da draußen verstecken sich seltsame Orte… Lande in der Nähe einer leuchtenden ANOMALIE und untersuche sie!", sci:40,
    req:["land"], check:s=>s.anomalies>=1},
-  {id:"rescue1", name:"Rettungsmission!", desc:"🆘 <b>Nele Brandt</b> aus der Vorgänger-AG treibt in einer <b>180-km-Kreisbahn</b> um Leibniz – 80 km über der »Großen Pause«, also genau das Rendezvous, das du beim Andocken schon geübt hast. Wähle das Wrack im Flug mit <b>[Z]</b> als Ziel (dann führt dich das rosa ✛ hin), flieg mit einem BEMANNTEN Schiff auf unter 40 m und 4 m/s heran – sie steigt selbst um – und lande sicher auf Leibniz. Zählt genauso: eigene Crew, die du im All zurücklassen musstest. Danach gehen die 🆘 <b>Rettungsmissionen</b> auf: fünf weitere Verschollene aus früheren Programmen.", sci:80,
+  {id:"rescue1", name:"Rettungsmission!", desc:"🆘 <b>Anja Lehmann</b> aus der Vorgänger-AG treibt in einer <b>180-km-Kreisbahn</b> um Leibniz – 80 km über der »Großen Pause«, also genau das Rendezvous, das du beim Andocken schon geübt hast. Wähle das Wrack im Flug mit <b>[Z]</b> als Ziel (dann führt dich das rosa ✛ hin), flieg mit einem BEMANNTEN Schiff auf unter 40 m und 4 m/s heran – sie steigt selbst um – und lande sicher auf Leibniz. Tipp: In der Halle lässt sich unter »Crew-Auswahl« ein <b>Sitzplatz frei halten</b> (»Freie Plätze auffüllen: NEIN«) – dann kommt sie nicht auf dem Schoß der Pilotin nach Hause. Zählt genauso: eigene Crew, die du im All zurücklassen musstest. Danach gehen die 🆘 <b>Rettungsmissionen</b> auf: fünf weitere Verschollene aus früheren Programmen.", sci:80,
    req:["dock1"], check:s=>s.rescueLanded},
   /* ---------- 🧳 Weltraumtourismus (kein 🧪, dafür Geld) ----------
      ⚠️ Freigeschaltet erst nach »Sichere Rückkehr«: Wer Gäste mitnimmt, muss
@@ -3038,6 +3050,7 @@ function newGame(){
     introSeen:false,                 // Karriere-Begrüßung vom Bodenteam
     stationMods:[],                  // ausgebaute Module der »Großen Pause«
     roster:newRoster(),              // Astronaut*innen-Kader mit XP
+    crewAuto:true,                   // freie Sitze automatisch besetzen? (s. pickCrewFor)
     relays:0,                        // Relais-Satelliten fürs Funknetz
     anomaliesFound:[],               // entdeckte Anomalien
     asteroidsScanned:[],             // gescannte Kleinkörper (Asteroiden/Meteoroid)
@@ -3054,6 +3067,9 @@ function migrateGame(){
   if(!Array.isArray(Game.jobsDone)) Game.jobsDone = [];   // Nebenverdienste (einmalig)
   if(!Array.isArray(Game.satContracts)) Game.satContracts = [];   // 📡 Satelliten-Aufträge
   if(!Array.isArray(Game.crewPick)) Game.crewPick = [];           // Crew-Auswahl im VAB
+  /* 🚪 Freie Sitze automatisch besetzen? Bestands-Saves kennen das Feld nicht –
+     und für sie war »automatisch« das bisherige (und einzige) Verhalten. */
+  if(typeof Game.crewAuto !== "boolean") Game.crewAuto = true;
   if(!Array.isArray(Game.activeMissions))
     Game.activeMissions = Game.activeMission ? [Game.activeMission] : [];
   delete Game.activeMission;
@@ -12346,6 +12362,14 @@ const VAB = {
     }
     autoSave(); this.renderInfo();
   },
+  /* 🚪 Freie Sitze: automatisch besetzen oder wirklich frei lassen?
+     Die eigentliche Regel steht in `pickCrewFor` – hier hängt nur der Schalter.
+     ⚠️ Er gehört in die HALLE und nicht ins Cockpit: Wer einen Platz für einen
+     Verschollenen freihalten will, muss das VOR dem Start entscheiden. */
+  toggleCrewAuto(){
+    Game.crewAuto = (Game.crewAuto === false);
+    autoSave(); this.renderInfo();
+  },
   renderInfo(){
     const info = document.getElementById("vabInfo");
     const segs = this.segments(this.stack);
@@ -12494,7 +12518,9 @@ const VAB = {
       Game.crewPick = (Game.crewPick||[]).filter(n=>
         (Game.roster||[]).some(a=>a.name===n && a.status==="bereit"));
       const cap = crewCapacity(this.stack), pick = Game.crewPick;
-      padHtml += `<h3>Crew-Auswahl (${pick.length}/${cap})</h3>`;
+      const auto = Game.crewAuto !== false, freeSeats = cap - pick.length;
+      padHtml += `<h3>Crew-Auswahl (${pick.length}/${cap}${
+        !auto && freeSeats>0 ? " – "+freeSeats+" frei" : ""})</h3>`;
       for(const a of Game.roster){
         const sel = pick.includes(a.name), ok = a.status==="bereit";
         const lvl = crewLevel(a);
@@ -12505,7 +12531,25 @@ const VAB = {
             : a.status==="heimflugfähig" ? "🛰️ im All"    /* »🚫 heimflugfähig« läse sich widersprüchlich */
             : "🚫 "+a.status}</span></div>`;
       }
-      padHtml += `<small style="color:var(--muted)">Klick = auswählen/abwählen. Freie Plätze besetzt das Bodenteam automatisch (Boni: ${ROLES.pilot.icon} Agilität · ${ROLES.ing.icon} Sprit · ${ROLES.sci.icon} Forschung).
+      /* 🚪 Der Schalter für freie Sitze – s. pickCrewFor. Steht direkt unter der
+         Namensliste, weil man ihn genau dann braucht, wenn man gerade abwählt. */
+      padHtml += `<div class="stat" onclick="VAB.toggleCrewAuto()" style="cursor:pointer;${
+        auto?"":"color:var(--orange);font-weight:700;"}">
+        <span>${auto?"🤖":"🚪"} Freie Plätze auffüllen</span>
+        <span>${auto?"automatisch":"NEIN – frei lassen"}</span></div>`;
+      padHtml += `<small style="color:var(--muted)">Klick auf einen Namen = auswählen/abwählen
+        (Boni: ${ROLES.pilot.icon} Agilität · ${ROLES.ing.icon} Sprit · ${ROLES.sci.icon} Forschung).
+        ${auto
+          ? `Nicht besetzte Plätze füllt das Bodenteam automatisch auf. Für eine 🆘 <b>Rettung</b>
+             (oder einen unbemannten Testflug) hier auf <b>»frei lassen«</b> stellen – dann fliegen
+             wirklich nur die, die du angeklickt hast.`
+          : freeSeats===cap
+            ? `Es fliegen <b>nur die angeklickten Namen</b> mit – hier also niemand:
+               Das Schiff startet <b>unbemannt</b>.`
+            : freeSeats>0
+              ? `Es fliegen <b>nur die angeklickten Namen</b> mit, die übrigen ${freeSeats}
+                 ${freeSeats===1?"Platz bleibt":"Plätze bleiben"} leer – Raum für 🆘 Gerettete.`
+              : `Es fliegen <b>nur die angeklickten Namen</b> mit – das Schiff ist voll besetzt.`}
         ${ROLES.tourist.icon} <b>Gäste</b> muss man selbst anklicken – sie arbeiten nicht, sie zahlen: ${
         Math.round(TOURIST_FEE*100)} % Aufschlag auf jede Missionsprämie je Level, dafür keine Wissenschaft. Ein Gast belegt einen echten Sitzplatz.</small>`;
     }
@@ -15055,7 +15099,12 @@ const Flight = {
         this.crewObjs = pickCrewFor(vessel.stack);
         this.crew = this.crewObjs.map(a=>
           ROLES[a.role].icon+" "+a.name+(crewLevel(a)?" "+"⭐".repeat(crewLevel(a)):""));
-        if(!this.crew.length) this.crew = ["🧑‍🚀 Gast (Kader erschöpft!)"];
+        /* ⚠️ Der Notnagel gilt NUR, wenn das Bodenteam auffüllen sollte und
+           niemand mehr einsatzbereit war. Bei »Plätze frei lassen« ist die
+           leere Kabine die ABSICHT (unbemannter Testflug, Sitz für eine
+           Rettung) – ein herbeigezauberter Gast würde sie wieder zunageln. */
+        if(!this.crew.length && Game.crewAuto !== false)
+          this.crew = ["🧑‍🚀 Gast (Kader erschöpft!)"];
       } else {
         const NAMES = ["Bo","Charlie","Deniz","Eli","Hanna","Juno","Kim","Luca","Mika","Ola"];
         const pick = ()=>NAMES.splice(Math.floor(Math.random()*NAMES.length),1)[0];
