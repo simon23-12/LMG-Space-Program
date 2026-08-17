@@ -18200,6 +18200,40 @@ const Flight = {
         ? (g.incMax!==undefined ? (g.incMin+g.incMax)/2 : g.incMin)
         : 0)*Math.PI/180;
       const st = Math.sin(tilt), ct = Math.cos(tilt);
+      /* ⚠️⚠️ AUFSTEIGENDER KNOTEN AUS DER STARTRAMPE – nicht mehr fest auf +x.
+         Das war der »ich fliege stur nach Osten und stehe trotzdem orthogonal
+         zum blauen Ring«-Bug (Bug-Report Simon, Screenshot »Schräglage 55°«).
+         Eine Bahnneigung legt die Bahnebene NICHT fest: Sie sagt nur, wie stark
+         die Ebene gegen den Äquator kippt, nicht um WELCHE Achse. Der Ring lag
+         mit Knoten auf +x, die LMG-Rampe liegt aber bei 36,6° Länge – gemessen
+         standen beide Ebenen bei identischen 55° Neigung **85,9° zueinander**.
+         Der Ring wurde also (korrekt) grün, war als Flugziel aber unerreichbar:
+         Wer ihn wörtlich nimmt, fliegt einen Ebenenwechsel, den die Mission gar
+         nicht verlangt.
+         Jetzt liegt der Knoten dort, wo ihn ein OST-START von der aktuellen
+         Rampe hinlegt (`n = up × east` ist die Bahnnormale eines Ost-Starts,
+         `knoten = ŷ × n`). Damit fällt der Ring bei passender Rampe exakt auf
+         die erreichbare Bahn – ein reiner Ost-Start von LMG landet auf dem Ring.
+         ⚠️ Äquatoriale Ziele (tilt 0 – Station, Synchronbahn) bleiben davon
+         unberührt: Ein Kreis in der Äquatorebene ist derselbe Kreis, egal wo
+         sein Knoten sitzt. */
+      const yAx = V3(0,1,0);
+      const pUp = this.pad ? padDir(this.pad) : V3(1,0,0);
+      const pEast = new THREE.Vector3().crossVectors(yAx, pUp);
+      let node = V3(1,0,0);
+      if(pEast.lengthSq() > 1e-12){
+        const pN = new THREE.Vector3().crossVectors(pUp, pEast.normalize()).normalize();
+        const nd = new THREE.Vector3().crossVectors(yAx, pN);
+        // Äquatoriale Rampe: Bahnnormale ∥ ŷ, der Knoten ist unbestimmt –
+        // dann den Knoten über die Rampe selbst legen.
+        node = nd.lengthSq() > 1e-9 ? nd.normalize()
+             : V3(pUp.x, 0, pUp.z).normalize();
+      }
+      // Zweiter Basisvektor: in der Äquatorebene senkrecht zum Knoten, um
+      // `tilt` aufgerichtet. Für Knoten = +x ergibt das exakt das frühere
+      // (0, sin t, −cos t), die alte Geometrie ist also der Sonderfall.
+      const perp = new THREE.Vector3().crossVectors(yAx, node).normalize();
+      const e2 = perp.multiplyScalar(ct).addScaledVector(yAx, st);
       /* ⚠️⚠️ Der Ring darf keine KREISBAHN malen, wenn die Mission eine ELLIPSE
          verlangt. Genau das war der »Steilpass«-Bug (Bug-Report Simon): Die
          Molnija-Mission will Pe 70–250 km und Ap über 1500 km, gezeichnet wurde
@@ -18211,7 +18245,7 @@ const Flight = {
          Körper in einem BRENNPUNKT, nicht in der Mitte. Genau das ist Keplers
          1. Gesetz, und man sieht es dem Ring an: Der Planet sitzt sichtbar
          außermittig. Parametrisiert über die exzentrische Anomalie E, Mittelpunkt
-         um c = (ra−rp)/2 vom Brennpunkt versetzt (Periapsis auf +x). */
+         um c = (ra−rp)/2 vom Brennpunkt versetzt (Periapsis auf dem Knoten). */
       const rp = b.R + (g.peAlt !== undefined ? g.peAlt : g.alt);
       const ra = b.R + (g.apAlt !== undefined ? g.apAlt : g.alt);
       const aSemi = (ra+rp)/2, cOff = (ra-rp)/2;
@@ -18220,7 +18254,7 @@ const Flight = {
       for(let i=0;i<128;i++){
         const E = i/128*2*Math.PI;
         const px = aSemi*Math.cos(E) - cOff, py = bSemi*Math.sin(E);
-        pts.push(V3(px, py*st, -py*ct));
+        pts.push(node.clone().multiplyScalar(px).addScaledVector(e2, py));
       }
       const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
         new THREE.LineBasicMaterial({color:0x39c2ff, transparent:true, opacity:.95}));

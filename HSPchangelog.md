@@ -3100,3 +3100,74 @@ Uhr bei t=0 exakt `08:00`, nach genau `dayT` wieder `08:00`, Tag = Synchronumlau
 `SUN_SLEW` begrenzt nur den **Blend** zwischen Uhr-Sonne und echter Sonne, nicht die Uhr-Sonne
 selbst – die schnellere Uhr läuft deshalb ungebremst. Falls HSP dort anders gebaut ist, prüfen,
 ob die Sonne bei hohem Warp hinterherhinkt.
+
+---
+
+## 2026-08-17 – Zielring: aufsteigender Knoten aus der Startrampe (BUGFIX)
+
+`index.html`, `buildGoalRings`. Bug-Report Simon mit Screenshot (»Schräglage 55°«):
+»ich bin von lmg startplatz einfach stur nach osten geflogen. wenn ich das mache, dann
+bin ich quasi orthogonal zum gewünschten orbit in blau. hab ich nen denkfehler?«
+
+Nein. **Eine Bahnneigung legt die Bahnebene nicht fest.** Sie sagt nur, wie stark die
+Ebene gegen den Äquator kippt – nicht, um WELCHE Achse. Der Ring wurde mit aufsteigendem
+Knoten fest auf **+x** gezeichnet, die LMG-Rampe liegt aber bei **36,6° Länge**.
+
+Gemessen, beide mit **identischen 55° Inklination**:
+
+| | Bahnnormale |
+|---|---|
+| Ost-Start ab LMG | (−0,658 · 0,574 · −0,488) |
+| gezeichneter Ring | (0 · 0,574 · 0,819) |
+| **Winkel zwischen den Ebenen** | **85,9°** |
+
+Der Ring wurde also völlig korrekt grün (die Prüfung schaut nur auf die Neigung), war als
+FLUGZIEL aber unerreichbar: Wer ihn wörtlich nimmt, fliegt einen Ebenenwechsel von ~1700 m/s,
+den die Mission gar nicht verlangt. Genau das hat Simon zweimal versucht.
+
+### Fix
+
+Knoten dorthin legen, wo ihn ein Ost-Start von der aktuellen Rampe hinlegt:
+
+```js
+const yAx = V3(0,1,0);
+const pUp   = this.pad ? padDir(this.pad) : V3(1,0,0);
+const pEast = new THREE.Vector3().crossVectors(yAx, pUp).normalize();
+const pN    = new THREE.Vector3().crossVectors(pUp, pEast).normalize();  // Bahnnormale Ost-Start
+let node    = new THREE.Vector3().crossVectors(yAx, pN);
+node = node.lengthSq() > 1e-9 ? node.normalize()
+     : V3(pUp.x, 0, pUp.z).normalize();        // äquatoriale Rampe: Knoten über der Rampe
+const perp  = new THREE.Vector3().crossVectors(yAx, node).normalize();
+const e2    = perp.multiplyScalar(ct).addScaledVector(yAx, st);
+// Punkt: node*px + e2*py   (statt V3(px, py*st, -py*ct))
+```
+
+⚠️ Für `node = +x` ergibt das **exakt** das frühere `(px, py·sin i, −py·cos i)` – die alte
+Geometrie ist der Sonderfall, nicht ein Spezialpfad.
+⚠️ Äquatoriale Ziele (Neigung 0 – Station, Synchronbahn) sind unberührt: Ein Kreis in der
+Äquatorebene ist derselbe Kreis, egal wo sein Knoten sitzt.
+⚠️ Der Knoten muss aus `padDir(this.pad)` kommen, NICHT aus `this.padUpV` – `buildGoalRings`
+läuft in `start()` rund 20 Zeilen VOR dem Setzen der Pad-Vektoren.
+
+### Verifiziert
+
+| Rampe → Mission | Winkel Ring ↔ erreichbare Ost-Bahn |
+|---|---|
+| **LMG → satIncl (der gemeldete Fall)** | 85,9° → **0,0°** |
+| LMG → polar1 | 20° (ehrlich: dort fehlt wirklich Bahnneigung) |
+| Polarstation → polar1 | 11° |
+| Äquator → dock1 / geo1 | 0,0° |
+
+Kompletter Flug ab LMG, stur nach Osten, in derselben Ebene zirkularisiert:
+Inklination 55°, Bahn 140 × 140 km, **Ring GRÜN, 0,00° zwischen Bahn und Ring**.
+
+Regression unverändert: satIncl-Band 44/45/55/60/65/66 → blau/grün/grün/grün/grün/blau ·
+geo1 0°/3° grün, 30°/90° blau · Ringradien satIncl 120×120, geo1 1998×1998,
+**satEllip 150×1600** (Ellipse erhalten), dock1 100×100 · `geoSatCount` 2 von 3 ·
+Uhr 08:00 → nach einem Tag 08:00. Keine Konsolenfehler.
+
+### Beim Übertragen nach HSP beachten
+
+Falls HSP die Rampen NICHT inertial fest hat, wandert der aufsteigende Knoten einer
+Ost-Bahn mit der Zeit – dann muss der Ring entweder pro Frame nachgeführt oder auf den
+Knoten ZUM STARTZEITPUNKT gelegt werden.
