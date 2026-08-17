@@ -2444,9 +2444,16 @@ function commRelays(){ return (Game.relays||0) + (stationHasMod("modFunk")?2:0);
    Zeitzeichen. `migrateGame` schenkt Bestands-Saves ihre schon geparkten
    GEO-Satelliten als Navi-Sats – sonst nimmt das Update ihnen rückwirkend eine
    fertige Konstellation weg. */
+/* ⚠️⚠️ Die Bahnneigung zählt hier mit – aber nur, wenn sie überhaupt bekannt
+   ist (`a.inc`, seit August 2026 beim Aussetzen mitgeschrieben). Das Inventar
+   speicherte vorher NUR die Höhe, eine Konstellation aus drei polaren
+   »Peilsendern« erfüllte damit gps3. Bestands-Spielstände haben kein `inc` und
+   behalten ihre fertige Konstellation deshalb ausdrücklich (Entscheidung Simon:
+   dort ging es um die Höhe, nicht um die Neigung). */
 function geoSatCount(){
   return (Game.assets||[]).filter(a=>a.kind==="sat" && a.navsat && a.body==="LEIBNIZ" &&
-    a.alt>GEO_MIN && a.alt<GEO_MAX).length;
+    a.alt>GEO_MIN && a.alt<GEO_MAX &&
+    (a.inc===undefined || a.inc<=GEO_INC_MAX)).length;
 }
 function commCheck(stack, pos, t){
   if(isCrewedStack(stack)) return {ok:true, why:"bemannt"};
@@ -2726,12 +2733,47 @@ const RING_COL = 0x8fa0c0, RING_TGT_COL = 0xff2fb8;
 
 /* ---------- Synchronbahn (»geostationär«): 1 Umlauf = 1 Leibniz-Tag ----------
    Die Wolken von Leibniz drehen mit ~14.000 s – unser "Schultag". In ≈2000 km
-   Höhe dauert ein Umlauf genau so lange: Der Satellit steht still am Himmel. */
+   Höhe dauert ein Umlauf genau so lange: Der Satellit steht still am Himmel.
+   ⚠️⚠️ `LEIBNIZ.dayT` ist seit dem 17.8.2026 die EINE Tageslänge des Spiels:
+   Synchronbahn, Wolkendrehung UND Spieluhr (`dayFracAt`) hängen daran. Vorher
+   lief die Uhr auf 86.400 s, also **6,17× langsamer** als der »Leibniz-Tag«,
+   den der Missionstext von `geo1` nennt – auf demselben Bildschirm standen
+   damit zwei verschiedene Tageslängen (Bug-Report Simon). Wer hier dreht,
+   verschiebt GEO_ALT mit; das Toleranzband GEO_MIN/GEO_MAX muss dann passen. */
 LEIBNIZ.dayT = 14000;
 const GEO_R   = Math.cbrt(LEIBNIZ.mu*LEIBNIZ.dayT*LEIBNIZ.dayT/(4*Math.PI*Math.PI)); // ≈ 2598 km
 const GEO_ALT = GEO_R - LEIBNIZ.R;                    // ≈ 1998 km über Grund
 const GEO_MIN = 1.85e6, GEO_MAX = 2.15e6;             // Toleranzband der Missionen
-function isGeoOrbit(pe, ap){ return pe>GEO_MIN && ap>0 && ap<GEO_MAX; }
+/* ⚠️⚠️ Die BAHNNEIGUNG gehört zur Synchronbahn genauso dazu wie die Höhe
+   (Bug-Report Simon, August 2026): Geprüft wurde nur `pe`/`ap`, damit erfüllte
+   ein 90°-POLARORBIT in 1998 km die Mission »Synchroner Orbit« – gemessen Ring
+   grün und Häkchen dran. Ein polarer Satellit steht aber gerade NICHT still am
+   Himmel, er überstreicht die ganze Oberfläche; schon 30° Neigung lassen ihn
+   eine Acht (Analemma) über den Himmel ziehen. Genau die Aussage, die die
+   Mission didaktisch verkauft, war also widerlegbar.
+   5° ist dieselbe »faire« Toleranz wie die ±150 km in der Höhe: Ein Ost-Start
+   vom Äquator-Raumhafen trifft sie von allein, vom LMG-Startplatz (55° N) nicht –
+   und das ist die Pointe, warum echte GEO-Starts vom Äquator gehen (Kourou).
+   ⚠️ `inc` ist bewusst OPTIONAL: Bestands-Spielstände haben an ihren geparkten
+   Satelliten keine Inklination gespeichert (s. `geoSatCount`), und die sollen
+   ihre fertige Konstellation behalten. Ohne Wert wird nur die Höhe geprüft. */
+const GEO_INC_MAX = 5;
+
+/* ---------- Spieluhr: EINE Quelle für Uhrzeit UND Sonnenstand ----------
+   Anteil des Leibniz-Tages, Start um 08:00. Das Zifferblatt bleibt bewusst
+   24-stündig: »06:00 Sonnenaufgang, 12:00 Zenit, 18:00 Untergang« ist die
+   Intuition, mit der die AG kommt – nur ist eine Leibniz-Stunde jetzt
+   dayT/24 = 583 s statt 3600 s. Damit dauert ein Tag 14.000 s, also genau
+   ein Umlauf auf der Synchronbahn, und der Satz »er steht still am Himmel«
+   lässt sich auf der Rampe wirklich nachspulen (vorher: 24 echte Stunden bei
+   1×, praktisch nie beobachtet). */
+function dayFracAt(t){
+  return ((t/LEIBNIZ.dayT + 8/24) % 1 + 1) % 1;
+}
+function isGeoOrbit(pe, ap, inc){
+  if(!(pe>GEO_MIN && ap>0 && ap<GEO_MAX)) return false;
+  return inc===undefined || inc<=GEO_INC_MAX;
+}
 
 /* ---------- Ankunft an einer fremden Welt (Bordcomputer, s. planCaptureNode) ----
    `CAPTURE_AP_FRAC`: Ziel-Apoapsis des EINFANG-Brennens als Anteil der
@@ -2868,7 +2910,7 @@ function genSatContract(){
   } else if(rnd < 0.88){  // polar
     c = {label:"Polarorbit (inc > 75°, 90–600 km)", altMin:90000, altMax:600000, incMin:75, cash:1300};
   } else {                // Synchronbahn
-    c = {label:"Synchronbahn (≈ 1998 km)", geo:true, cash:1600};
+    c = {label:"Synchronbahn (≈ 1998 km, äquatorial)", geo:true, cash:1600};
   }
   c.id = "sc" + Math.random().toString(36).slice(2, 9);
   c.firm = SAT_FIRMS[Math.floor(Math.random()*SAT_FIRMS.length)];
@@ -2882,7 +2924,7 @@ function topUpSatContracts(){
 /* passt der aktuelle Orbit zum Auftrag? (Pe UND Ap im Band, ggf. Inklination) */
 function satContractMet(c, o, inc){
   if(o.body!==LEIBNIZ || o.pe<LEIBNIZ.atmoH || o.ap<=0) return false;
-  if(c.geo) return isGeoOrbit(o.pe, o.ap);
+  if(c.geo) return isGeoOrbit(o.pe, o.ap, inc);
   if(o.pe < c.altMin || o.ap > c.altMax) return false;
   if(c.incMin && inc < c.incMin) return false;
   return true;
@@ -2958,15 +3000,18 @@ const MISSIONS = [
       gültige Lösung und kein bloßes Symbolbild. */
    orbitGoal:{body:"LEIBNIZ", alt:1.5e6, peAlt:150000, apAlt:1.6e6,
               apMin:1.5e6, peMax:250000, label:"Molnija-Ellipse (Pe ≈150 km · Ap >1500 km)"}},
-  {id:"geo1", name:"Synchroner Orbit", desc:"Ein Leibniz-Tag dauert 14.000 s – und in ≈2000 km Höhe braucht ein Umlauf GENAU so lange: Der Satellit steht scheinbar still am Himmel! Erreiche einen Kreis-Orbit zwischen 1850 und 2150 km (blauer Ring in der Karte).", sci:40,
-   req:["highOrbit"], check:s=>s.body===LEIBNIZ && isGeoOrbit(s.pe, s.ap),
-   orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, label:"Synchronbahn ≈2000 km"}},
+  {id:"geo1", name:"Synchroner Orbit", desc:"Ein Leibniz-Tag dauert 14.000 s – und in ≈2000 km Höhe braucht ein Umlauf GENAU so lange: Der Satellit steht scheinbar still am Himmel! Auf der Rampe kannst du das nachspulen: Die Uhr braucht für einen ganzen Tag genau dieselben 14.000 s. Erreiche einen Kreis-Orbit zwischen 1850 und 2150 km (blauer Ring in der Karte). Wichtig: Die Bahn muss ÄQUATORIAL sein (Neigung unter 5°) – über den Polen stünde er nicht still, sondern zöge eine Acht über den Himmel. Deshalb vom Raumhafen »Schulhof Süd« am Äquator starten!", sci:40,
+   req:["highOrbit"], check:s=>s.body===LEIBNIZ && isGeoOrbit(s.pe, s.ap, s.inc),
+   orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, incMax:GEO_INC_MAX,
+              label:"Synchronbahn ≈2000 km (äquatorial)"}},
   {id:"gps1", name:"Navigation I: »Schulweg«", desc:"Das Navi-Projekt beginnt! Dafür gibt es einen eigenen Satelliten: den <b>»Peilsender«</b> (Nutzlast, Forschung »Feinwerktechnik«) – mit Atomuhr an Bord, denn ein Navi-Signal ist nichts als eine sehr genaue Uhrzeit. Setze einen davon im SYNCHRONEN Orbit aus (kreisrund, 1850–2150 km) [N]. Es zählt der Satellit aus DIESEM Flug – schon geparkte lösen den Auftrag nicht aus.", sci:50,
    req:["geo1","sat1"], check:s=>s.geoSats>=1 && s.geoSatsNew>=1,
-   orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, label:"Synchronbahn ≈2000 km"}},
+   orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, incMax:GEO_INC_MAX,
+              label:"Synchronbahn ≈2000 km (äquatorial)"}},
   {id:"gps3", name:"Navigation II: GPS-Konstellation", desc:"DREI »Peilsender« im synchronen Orbit = flächendeckendes GPS für Leibniz! Warum drei? Aus EINER Laufzeit bekommt man nur eine Entfernung – erst mehrere Signale schneiden sich in einem Punkt. Baue die Konstellation auf 3 Navigationssatelliten aus: mehrere Flüge oder gleich mehrere »Peilsender« auf einer Rakete (jeder wird einzeln mit [N] abgestoßen). Erfüllt ist der Auftrag in dem Flug, in dem der fehlende dazukommt.", sci:90,
    req:["gps1"], check:s=>s.geoSats>=3 && s.geoSatsNew>=1,
-   orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, label:"Synchronbahn ≈2000 km"}},
+   orbitGoal:{body:"LEIBNIZ", alt:GEO_ALT, peMin:GEO_MIN, apMax:GEO_MAX, incMax:GEO_INC_MAX,
+              label:"Synchronbahn ≈2000 km (äquatorial)"}},
   {id:"satSonne", name:"Sonnenspäher", desc:"Verlasse Leibniz' Gravitationssphäre und setze einen Satelliten in einem Orbit um die SONNE aus [N] (»Lorenz« genügt). Antenne + Solar nicht vergessen – so weit draußen braucht die Sonde Funkkontakt (1 Relais)!", sci:65,
    req:["satLeo","montiOrb"], check:s=>s.satDeploys.some(d=>d.body==="Sonne")},
   {id:"padEq1",  name:"Einweihung »Schulhof Süd«", desc:"Starte vom neuen Äquator-Raumhafen (Rampe in der Montagehalle wählen!) und erreiche einen stabilen Orbit. Von hier stimmt die Bahnebene mit der Station überein – Startfenster mit [Z] peilen!", sci:25,
@@ -18103,11 +18148,17 @@ const Flight = {
     if(hv.lengthSq() < 1e-6) return 0;
     return Math.acos(Math.min(1, Math.abs(hv.y)/hv.length()))*180/Math.PI;
   },
-  /* Spieluhr: Start um 08:00 Uhr, läuft mit der Missionszeit (24-h-Format) */
+  /* Spieluhr: Start um 08:00 Uhr, 24-h-Zifferblatt über einem Leibniz-Tag
+     (`dayFracAt`). ⚠️ NUR hh:mm – eine Leibniz-Sekunde ist 0,16 echte Sekunden,
+     eine laufende Sekundenstelle wäre ein Flackern. Die Minute springt alle
+     9,7 s weiter, das liest sich als Uhr. */
   clockStr(t){
-    const c = ((8*3600 + t) % 86400 + 86400) % 86400;
-    const p = n=>Math.floor(n).toString().padStart(2,"0");
-    return p(c/3600)+":"+p(c%3600/60)+":"+p(c%60);
+    /* ⚠️ Auf die MINUTE runden, nicht abschneiden: dayFracAt(0) ist 0,33333…,
+       mal 1440 sind das 479,99999… – abgeschnitten stünde beim Start 07:59
+       statt der versprochenen 08:00 (und dasselbe an jeder vollen Stunde). */
+    const m = ((Math.round(dayFracAt(t)*24*60) % 1440) + 1440) % 1440;
+    const p = n=>n.toString().padStart(2,"0");
+    return p(Math.floor(m/60))+":"+p(m%60);
   },
   rebuildStation(){
     if(this.stationMesh) this.world.remove(this.stationMesh);
@@ -18138,7 +18189,16 @@ const Flight = {
     }
     for(const g of goals){
       const b = BODY_BY_NAME()[g.body] || LEIBNIZ;
-      const tilt = (g.incMin!==undefined ? g.incMin : 0)*Math.PI/180;
+      /* ⚠️ Der Ring wird in der MITTE des erlaubten Bandes gezeichnet, nicht auf
+         `incMin`. »Schräglage 55°« verlangt 45–65°, gemalt wurde bis August 2026
+         aber eine 45°-Bahn – also ausgerechnet der Rand, an dem die Prüfung
+         gerade noch anschlägt, obwohl das Label »55°-Orbit« sagt und ein
+         Ost-Start vom LMG-Startplatz genau 55° liefert. Nur `incMin` (z. B.
+         Polarorbit > 75°) bleibt der Mindestwert, nur `incMax` (Synchronbahn)
+         heißt äquatorial. */
+      const tilt = (g.incMin!==undefined
+        ? (g.incMax!==undefined ? (g.incMin+g.incMax)/2 : g.incMin)
+        : 0)*Math.PI/180;
       const st = Math.sin(tilt), ct = Math.cos(tilt);
       /* ⚠️⚠️ Der Ring darf keine KREISBAHN malen, wenn die Mission eine ELLIPSE
          verlangt. Genau das war der »Steilpass«-Bug (Bug-Report Simon): Die
@@ -19798,7 +19858,8 @@ const Flight = {
     if(o.body===LEIBNIZ && o.pe>LEIBNIZ.atmoH && o.ap>0 && this.orbitInc()>75){
       this.satPolar = true; msg += " 🧭 Polarorbit – ganz Leibniz im Blick!";
     }
-    if(o.body===LEIBNIZ && isGeoOrbit(o.pe, o.ap)) msg += " 🕗 Synchronbahn – er steht still am Himmel!";
+    if(o.body===LEIBNIZ && isGeoOrbit(o.pe, o.ap, this.orbitInc()))
+      msg += " 🕗 Synchronbahn – er steht still am Himmel!";
     const bodyKey = Object.keys(BODY_BY_NAME()).find(k=>BODY_BY_NAME()[k]===o.body);
     if(!Game.sandbox && bodyKey && o.pe > (o.body.atmoH||0) && o.ap > 0){
       Game.assets = Game.assets||[];
@@ -19814,6 +19875,7 @@ const Flight = {
       const isRelay = this._satHadAntenna && this._satHadSolar;
       Game.assets.push({kind:"sat", body:bodyKey,
         alt:Math.round(o.alt), phase:Math.random()*Math.PI*2,
+        inc:Math.round(this.orbitInc()),   // s. deploySpecialSat: sonst nie prüfbar
         name:"Satellit #"+(nSats+1), relay:isRelay,
         // Bauteile mitschreiben, damit »🛰️ Objekte im All« zeigen kann, was da
         // oben kreist. Ohne Triebwerk bleibt er Inventar, kein Fahrzeug.
@@ -19889,7 +19951,7 @@ const Flight = {
     const left = this.v.stack.filter(id=>PARTS[id].type==="sat").length;
     let msg = (pez ? "📤 PEZ-Dispenser: " : "📡 ") + PARTS[satId].name + " ausgesetzt!";
     if(stable && this.orbitInc()>75){ this.satPolar = true; msg += " 🧭 Polarorbit!"; }
-    if(o.body===LEIBNIZ && isGeoOrbit(o.pe, o.ap)) msg += " 🕗 Synchronbahn!";
+    if(o.body===LEIBNIZ && isGeoOrbit(o.pe, o.ap, this.orbitInc())) msg += " 🕗 Synchronbahn!";
     if(satId==="satStd"){
       /* Der Allzweck-Satellit stellt bewusst KEINE eigene Bedingung – er
          meldet nur, ob die Bahn, in der er jetzt hängt, überhaupt hält. */
@@ -19906,10 +19968,21 @@ const Flight = {
          derselben Stelle, und nur dann ergibt eine Konstellation aus dreien
          eine dauerhafte Abdeckung. Deshalb dieselbe Bedingung wie bei »geo1«
          (isGeoOrbit = EINE Quelle). */
-      if(stable && isGeoOrbit(o.pe, o.ap)){
-        this.navSat = true;
+      const nInc = this.orbitInc();
+      /* ⚠️⚠️ `this.navSat` war eine TOTE Flagge: Sie wurde hier gesetzt und
+         nirgends gelesen, weil das Asset weiter unten `navsat: satId==="satNav"`
+         BEDINGUNGSLOS schrieb. Ein »Peilsender« zählte damit für die
+         GPS-Konstellation, obwohl die Meldung eine Zeile vorher »Falsche Bahn!«
+         sagte. Jetzt trägt genau diese Flagge das Asset (s. unten). */
+      this.navSat = stable && isGeoOrbit(o.pe, o.ap, nInc);
+      if(this.navSat)
         msg += " 🛰️ Atomuhr läuft, Signal steht – er hängt jetzt fest über einer Stelle!";
-      } else msg += " ⚠️ Falsche Bahn! Ein Navi-Satellit braucht eine KREISRUNDE "+
+      else if(stable && isGeoOrbit(o.pe, o.ap))
+        msg += " ⚠️ Höhe stimmt, aber die Bahn ist "+nInc.toFixed(0)+"° GENEIGT! Ein Navi-Satellit "+
+          "muss ÄQUATORIAL stehen (unter "+GEO_INC_MAX+"°) – so zieht er täglich eine Acht über den "+
+          "Himmel und ist mal über dem Nordpol, mal über dem Südpol. Tipp: vom Raumhafen "+
+          "»Schulhof Süd« am Äquator starten, dann stimmt die Neigung von allein.";
+      else msg += " ⚠️ Falsche Bahn! Ein Navi-Satellit braucht eine KREISRUNDE "+
         "Synchronbahn ("+(GEO_MIN/1000).toFixed(0)+"–"+(GEO_MAX/1000).toFixed(0)+
         " km, Pe UND Ap) – sonst wandert er über den Himmel und sein Signal ist wertlos.";
     }
@@ -19987,7 +20060,14 @@ const Flight = {
       // ⚠️ Kein Deckel mehr – Begründung und Messwerte s. deploySat.
       Game.assets.push({kind:"sat", body:bodyKey, alt:Math.round(o.alt),
         phase:Math.random()*Math.PI*2, name:PARTS[satId].name, com:satId==="satK",
-        navsat:satId==="satNav",   // zählt für die GPS-Konstellation (s. geoSatCount)
+        /* ⚠️ Bahnneigung MITSCHREIBEN – ohne sie kann keine Mission, die aus dem
+           INVENTAR zählt (gps1/gps3), die Neigung je prüfen. Genau daran lag der
+           »drei Polarsatelliten erfüllen die GPS-Konstellation«-Bug. */
+        inc:Math.round(this.orbitInc()),
+        /* ⚠️ `satId`-Prüfung MIT dazu: `navSat` bleibt nach einem Peilsender im
+           selben Flug stehen und würde sonst den nächsten Wettersatelliten zum
+           Navi-Sat machen. */
+        navsat:satId==="satNav" && !!this.navSat,   // s. geoSatCount
         stack:[satId]});   // für »🛰️ Objekte im All«
       autoSave();
     }
@@ -22264,16 +22344,16 @@ const Flight = {
     // Sonnenlicht: Richtung wird weiter unten (Tag/Nacht-Block) gesetzt –
     // im Orbit die echte Geometrie, bodennah der Stand der Spieluhr.
     const sunReal = this.pos.clone().negate().normalize();
-    this.cloudShell.rotation.y = this.t*2*Math.PI/14000;
+    this.cloudShell.rotation.y = this.t*2*Math.PI/LEIBNIZ.dayT;   // EINE Tageslänge
     const alt = leibnizAlt(this.pos, this.t);
     // Musikwechsel beim Erreichen/Verlassen des Weltraums
     const inSpace = !this.landed && !this.crashed && alt >= LEIBNIZ.atmoH;
     if(inSpace !== this._wasSpace){ this._wasSpace = inSpace; updateMusic(); }
     const f = Math.max(0, 1-Math.max(0,alt)/LEIBNIZ.atmoH);
-    // Tag/Nacht: Die Spieluhr (24-h-Tag ab 08:00) steuert Stand UND Helligkeit
-    // der Sonne – wer auf der Rampe vorspult, erlebt Abend, Nacht und
-    // Morgengrauen!
-    const dayFrac = (((8*3600 + this.t) % 86400) + 86400) % 86400 / 86400;
+    // Tag/Nacht: Die Spieluhr (ein Leibniz-Tag ab 08:00) steuert Stand UND
+    // Helligkeit der Sonne – wer auf der Rampe vorspult, erlebt Abend, Nacht
+    // und Morgengrauen!
+    const dayFrac = dayFracAt(this.t);
     const gb = Math.max(0, Math.min(1, 1 - alt/40000));       // Boden-Blend (0 ab 40 km)
     /* ⚠️ Sonnen-RICHTUNG aus der Spieluhr: Die Rampen liegen inertial fest,
        dadurch stand die echte Sonne beim Start unter dem Horizont – das Licht

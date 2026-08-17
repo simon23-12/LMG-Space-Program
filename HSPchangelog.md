@@ -2925,3 +2925,178 @@ dockTarget(){                 // Ziel schlägt Station – aber nur in Reichweit
 Der Kern ist die Trennung »Andocken (Station, mit Port)« ↔ »Rendezvous (Objekt ohne Port)«.
 Wenn HSP andere Schwellen für Rettung/Umpumpen hat, muss `AUTODOCK_HOLD` **darunter** liegen –
 sonst hält der Autopilot kurz vor der Auslösung an und es passiert gar nichts.
+
+---
+
+## 2026-08-17 – Bahnneigung wird bei Missionen genauso geprüft wie die Höhe (BUGFIX)
+
+Alles in `index.html`. Bug-Report Simon: »architektur checkt nur ob orbit apoapsis und
+periapsis stimmen, aber inklination fehlt. orbit wird premature grün.«
+
+### Was tatsächlich kaputt war
+
+Der Ring-Check `orbitGoalMet` prüft `incMin`/`incMax` korrekt – gemessen 44° blau,
+45–65° grün, 66° blau. Die Lücke saß in der **Synchronbahn-Familie**, die gar keine
+Inklinationsbedingung hatte:
+
+| Bahnneigung bei 1998 km | `isGeoOrbit` | Ring | Mission »Synchroner Orbit« |
+|---|---|---|---|
+| 0° | ✓ | grün | erfüllt |
+| 60° | ✓ | grün | erfüllt |
+| **90° (polar)** | ✓ | **grün** | **erfüllt** |
+
+Ein polarer Satellit steht gerade NICHT still am Himmel – genau die Aussage, die die
+Mission didaktisch verkauft, war widerlegbar. Betroffen: `geo1`, `gps1`, `gps3` und die
+GEO-Satellitenaufträge.
+
+**Architektonische Wurzel:** `Game.assets` speicherte **gar keine Inklination**, nur
+`alt`. `satDeploys` (pro Flug) hat `inc`, das persistente Inventar nicht – deshalb
+*konnte* `geoSatCount()` sie nie prüfen. Dazu zwei Folgefehler:
+* `navsat: satId==="satNav"` wurde **bedingungslos** gesetzt, obwohl die Meldung eine
+  Zeile vorher »⚠️ Falsche Bahn!« ausgab.
+* `this.navSat = true` wurde gesetzt und **nirgends gelesen** – tote Flagge. Die Absicht
+  war da, sie war nur nie verdrahtet.
+
+### Fix
+
+```js
+const GEO_INC_MAX = 5;
+function isGeoOrbit(pe, ap, inc){
+  if(!(pe>GEO_MIN && ap>0 && ap<GEO_MAX)) return false;
+  return inc===undefined || inc<=GEO_INC_MAX;      // inc OPTIONAL – s. Bestands-Saves
+}
+```
+
+* Alle Aufrufer reichen `inc` durch (`geo1`, `satContractMet`, beide Aussetz-Pfade).
+  EINE Ausnahme bewusst ohne `inc`: der Zweig, der »Höhe stimmt, Neigung nicht«
+  von »Bahn ganz falsch« unterscheidet.
+* `deploySat`/`deploySpecialSat` schreiben **`inc:Math.round(this.orbitInc())`** ins Asset.
+* `navsat` hängt jetzt an der (vorher toten) Flagge: `satId==="satNav" && !!this.navSat`.
+  ⚠️ Die `satId`-Prüfung MUSS dazu – `navSat` bleibt nach einem Peilsender im selben Flug
+  stehen und würde sonst den nächsten Wettersatelliten zum Navi-Sat machen.
+* `geoSatCount()`: `(a.inc===undefined || a.inc<=GEO_INC_MAX)`.
+  ⚠️⚠️ **Bestands-Spielstände behalten ihre Konstellation** (Entscheidung Simon: dort ging
+  es um die Höhe, nicht um die Neigung). `migrateGame` bleibt deshalb unverändert bei der
+  reinen Höhen-Ableitung.
+* Neue erklärende Meldung beim Aussetzen (Vorbild: `scope2`), die Neigung UND Abhilfe nennt.
+
+### Zielring: Mitte des Bandes statt `incMin`
+
+`buildGoalRings` malte »Schräglage 55°« (Band 45–65°) bei **45°** – ausgerechnet am Rand,
+an dem die Prüfung gerade noch anschlägt, obwohl das Label 55° sagt.
+
+```js
+const tilt = (g.incMin!==undefined
+  ? (g.incMax!==undefined ? (g.incMin+g.incMax)/2 : g.incMin)
+  : 0)*Math.PI/180;
+```
+
+Nur `incMin` (Polarorbit > 75°) bleibt Mindestwert, nur `incMax` (Synchronbahn) heißt
+äquatorial. Gemessene Ringneigung danach: **55,0°**.
+
+### Verifiziert
+
+| Fall | vorher | nachher |
+|---|---|---|
+| `geo1` bei 0° / 3° | erfüllt | erfüllt (unverändert) |
+| `geo1` bei 30° / 60° / **90°** | **erfüllt** | abgelehnt |
+| `satIncl` 44 / 45 / 55 / 60 / 65 / 66° | blau/grün/grün/grün/grün/blau | **unverändert** |
+| `geoSatCount`, Alt-Save ohne `inc` | zählt | **zählt weiter** |
+| `geoSatCount`, neu bei 60° / 90° | zählt | zählt nicht |
+| Peilsender ab Äquator-Rampe (0°) | navsat | navsat + »hängt fest über einer Stelle« |
+| Peilsender ab LMG (55°) | **navsat** | kein navsat + Erklärung, warum |
+
+Grenzverhalten bei exakt 5° ist reines Float-Rauschen (6,5e-14 Grad) – die Schwelle sitzt
+sauber auf 5°.
+
+### Beim Übertragen nach HSP beachten
+
+Der Kern ist: **Inklination gehört ins persistente Inventar**, sonst kann keine Mission,
+die aus dem Inventar zählt, sie je prüfen. Wenn HSP dort ebenfalls nur `alt` speichert,
+muss das Feld zuerst dazu – und der Alt-Save-Fallback (`inc===undefined` zählt) mit, sonst
+verlieren laufende Spielstände ihre fertige GPS-Konstellation.
+
+### NICHT geändert (offene Frage an Simon)
+
+Leibniz **rotiert gar nicht** (`padDir` ist zeitunabhängig): Der Sonnenwinkel über der Rampe
+wandert nur um 0,2° je `dayT` und braucht ein ganzes Leibniz-Jahr (9,2e6 s) für einen Umlauf;
+Sonnenauf- und -untergang auf der Rampe macht allein die Spieluhr (86 400 s). `GEO_ALT` ist
+aber aus `dayT = 14 000 s` abgeleitet – einer Rotationsperiode, die der Planet nicht hat
+(sie dreht nur die Wolken). Eine wirklich ortsfeste Bahn bräuchte 196 419 km = **2,3 × SOI**,
+ist also unmöglich. Der Missionstext von `geo1` nennt außerdem 14 000 s als »Leibniz-Tag«,
+während die Uhr 86 400 s zeigt (Faktor 6,17). Das ist eine Design-Entscheidung, keine
+Codezeile – hier bewusst offen gelassen.
+
+---
+
+## 2026-08-17 – Spieluhr läuft jetzt über `dayT`: EINE Tageslänge im ganzen Spiel
+
+`index.html`. Folgebefund aus der Inklinations-Sitzung (Beobachtung Simon: »leibniz ist
+tidal locked … auf leibniz selbst geht die sonne aber auf und unter wenn ich auf der rampe
+vorspule«). Entscheidung Simon: **billige Variante** – Uhr an `dayT` ziehen, den Planeten
+NICHT rotieren lassen.
+
+### Das Problem
+
+Auf demselben Bildschirm standen **zwei verschiedene Tageslängen**:
+
+| Größe | vorher | Quelle |
+|---|---|---|
+| Spieluhr / Sonnenauf- und -untergang | 86.400 s | fest verdrahtet in `clockStr` + `dayFrac` |
+| »Leibniz-Tag« im Missionstext von `geo1` | 14.000 s | `LEIBNIZ.dayT` |
+| Wolkendrehung | 14.000 s | fest verdrahtete `14000` in `frame()` |
+| Synchronbahn (`GEO_ALT` ≈ 1998 km) | 14.000 s | `LEIBNIZ.dayT` |
+
+Faktor **6,17**. Dazu dauerte ein voller Tag/Nacht-Zyklus bei 1× **24 echte Stunden** – der
+Satz »in ≈2000 km Höhe braucht ein Umlauf genau so lange wie ein Leibniz-Tag« war also
+nicht nachprüfbar.
+
+### Fix
+
+```js
+function dayFracAt(t){
+  return ((t/LEIBNIZ.dayT + 8/24) % 1 + 1) % 1;   // Start 08:00
+}
+```
+
+* `clockStr` und der `dayFrac` in `frame()` gehen beide durch `dayFracAt` – EINE Quelle.
+* Die hartkodierte `14000` der Wolkendrehung ist jetzt ebenfalls `LEIBNIZ.dayT`.
+* **Zifferblatt bleibt 24-stündig**, eine Leibniz-Stunde ist `dayT/24` = 583 s. »06:00
+  Sonnenaufgang, 12:00 Zenit, 18:00 Untergang« bleibt also die vertraute Intuition.
+* ⚠️ Anzeige nur noch **hh:mm**: Eine Leibniz-Sekunde wären 0,16 echte Sekunden, die
+  Sekundenstelle war ein Flackern. Die Minute springt alle 9,7 s.
+* ⚠️ Auf die Minute **runden, nicht abschneiden**: `dayFracAt(0)` ist 0,33333…, mal 1440
+  ergibt 479,99999… – abgeschnitten stand beim Start `07:59` statt der versprochenen 08:00,
+  und dasselbe an jeder vollen Stunde.
+
+### Verifiziert
+
+| Uhr | Sonnenhöhe über der LMG-Rampe | Richtung | dayLight |
+|---|---|---|---|
+| 00:00 | −79,8° | – | 0,00 |
+| 06:00 | **0,0°** | Ost | 0,12 |
+| 08:00 | +29,5° | Ost | 0,96 |
+| 12:00 | **+79,8°** | – | 1,00 |
+| 18:00 | **0,0°** | West | 0,12 |
+
+Uhr bei t=0 exakt `08:00`, nach genau `dayT` wieder `08:00`, Tag = Synchronumlauf = 14.000 s
+(auf die Sekunde). Keine Konsolenfehler.
+
+### Was NICHT mitgezogen wurde
+
+* `fmtDur` bleibt bei **Erd-Tagen à 86.400 s** und 365-Tage-Jahren. Reise- und Wartezeiten
+  sind Größenordnungen, die niemand in Leibniz-Tagen im Kopf hat (ein Leibniz-Jahr wären
+  657 Leibniz-Tage). ⚠️ Nicht an die Spieluhr koppeln.
+* Die Zeitraffer-Stufen der Admin-Cam (`1 Tag/s` = 86.400 s) bleiben ebenfalls Erd-Tage.
+* ⚠️⚠️ **Die Physik ist unberührt:** Die Rampen stehen weiter inertial fest (`padDir` ist
+  zeitunabhängig), Leibniz rotiert nach wie vor nicht. Ein Satellit auf der Synchronbahn
+  steht also weiterhin nicht wirklich über einer Stelle – die Uhr erzählt jetzt nur
+  dieselbe Geschichte wie die Missionstexte. Der ehrliche Weg (Rampen mitdrehen lassen)
+  wurde verworfen, weil Startfenster, `padStationAngle`, die Droneship-Korridore, `_padLonAt`,
+  der Boden-Anker und die Sonnen-Behandlung alle an den festen Rampen hängen.
+
+### Beim Übertragen nach HSP beachten
+
+`SUN_SLEW` begrenzt nur den **Blend** zwischen Uhr-Sonne und echter Sonne, nicht die Uhr-Sonne
+selbst – die schnellere Uhr läuft deshalb ungebremst. Falls HSP dort anders gebaut ist, prüfen,
+ob die Sonne bei hohem Warp hinterherhinkt.
