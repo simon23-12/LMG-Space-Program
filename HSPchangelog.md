@@ -3171,3 +3171,107 @@ Uhr 08:00 → nach einem Tag 08:00. Keine Konsolenfehler.
 Falls HSP die Rampen NICHT inertial fest hat, wandert der aufsteigende Knoten einer
 Ost-Bahn mit der Zeit – dann muss der Ring entweder pro Frame nachgeführt oder auf den
 Knoten ZUM STARTZEITPUNKT gelegt werden.
+
+---
+
+## 2026-09-06 – Technik-Messung: FPS-Anzeige [F2] und Leistungsbericht [F4] (NEU)
+
+Alles in `index.html`, Modul **`Perf`** (rund 480 Zeilen, direkt vor `VAB.init()`)
+plus ein HTML-Block (Overlay `#perfHud` + Bericht-Fenster `#perfModal`), eine
+Optionen-Karte und eine KEYMAP-Gruppe.
+
+**Anlass** (Wunsch Simon, Live-Testwoche an den Schulrechnern): »Die ersten Versuche
+waren recht flüssig, aber da geht noch mehr.« Für eine Optimierung fehlten schlicht die
+Daten – welche Situation langsam ist, ob Prozessor oder Grafikkarte bremst, und was die
+Ruckler auslöst.
+
+### Was es kann
+
+- **[F2]** schaltet die Anzeige durch: **aus → FPS-Zeile oben Mitte → ausführliches
+  Panel oben links** (Rechenzeit je Teilbereich, Zeichenaufrufe, Dreiecke, Texturen,
+  Geometrien, Grafikstufe, Auflösung, Heap, Situation, Verlaufskurve der letzten
+  250 Bilder mit Marken bei 16,7 und 33,3 ms).
+- **[F4]** startet und beendet eine **Aufzeichnung**; am Ende erscheint eine
+  Zusammenfassung samt Tabelle je Situation, dazu eine JSON-Datei zum Weitergeben.
+  **[⇧F4]** öffnet den letzten Bericht erneut (er liegt auch in
+  `localStorage["lmgPerfLast"]`, falls das Fenster versehentlich geschlossen wird).
+- Dieselben Schalter stehen in den **⚙️ Optionen** – auf Notebooks liegen die F-Tasten
+  oft hinter der Fn-Taste, dort wäre das Werkzeug sonst unerreichbar.
+
+### Entwurfsentscheidungen (die beim Übertragen wichtig sind)
+
+1. **⚠️⚠️ KEINE Messpunkte im Spielcode.** Gemessen wird über Wrapper, die sich beim
+   Einschalten um die vorhandenen Methoden legen (`Perf.wrap`, `Perf.patch`). Solange
+   nichts läuft, ist der Zusatzaufwand ein `if(!Perf.on)` je Aufruf. Fest verdrahtete
+   Messpunkte veralten und laufen mit dem gemessenen Code auseinander – so kann das
+   nicht passieren. Gemessen werden `Flight.frame` (Gesamt-CPU), `step` (Physik),
+   `renderScene`, `renderNavball`/`drawNavball`, `drawHUD`, `drawLensflare`, `drawCrew`,
+   `predict`, `updateBoosterCam`, `VAB.frame`, `PartIcons.frame`, `AdminCam.frame`,
+   `CFD.frame` und – nachträglich, weil sie erst im Flug entsteht –
+   `Flight.planetChunks.update` (`patchLate`).
+2. **⚠️ Die Bildrate misst ein EIGENER `requestAnimationFrame`**, kein Haken in
+   `Flight.frame`/`VAB.frame`: Nur so wird auf JEDEM Bildschirm gemessen und auch dort,
+   wo das Spiel gerade nichts zeichnet – ein stehendes Bild ist beim Suchen nach
+   Hängern die interessanteste Messung überhaupt.
+3. **⚠️⚠️ Perzentile über ein HISTOGRAMM** (540 Klassen, 0,25 ms fein bis 60 ms, dann
+   1 ms bis 300 ms), nicht über eine Liste aller Bildzeiten: Eine Doppelstunde sind
+   200 000 Bilder. Speicherbedarf konstant, Bericht klein (gemessen **7 KB** für
+   655 Bilder über 103 s). Verifiziert gegen eine unabhängige Sortierung derselben
+   600 Werte: Median 18,5 gegen 18,4 · p95 18,5 gegen 18,4 · p99 120,0 gegen 120,0
+   (Abweichung = halbe Klassenbreite, wie erwartet).
+4. **⚠️⚠️ `cpuAnteil` ist die wichtigste Zahl im Bericht.** Anteil der Bilder, in denen
+   die JS-Zeit über 70 % der Bildzeit lag. Hoch = prozessorgebunden (⇒ Draw-Calls, DOM,
+   Physik angehen), niedrig = Grafikkarte oder 60-Hz-Takt (⇒ Auflösung, Füllrate,
+   Shader). Ohne diese Unterscheidung optimiert man die falsche Hälfte.
+5. **⚠️ `renderer.info.autoReset = false`** solange gemessen wird, mit eigenem `reset()`
+   am Bildende. Sonst zählt `info` nur den LETZTEN `render()`-Aufruf – bei Bloom sind
+   das sieben Pässe plus Navball plus Booster-PiP. Beim Ausschalten zurückgestellt.
+6. **⚠️ Bildabstände über 700 ms werden als »Unterbrechung« gezählt und aus der
+   Statistik genommen** (Tabwechsel, Alt-Tab, offenes Menü). Als Ruckler gezählt wären
+   sie eine glatte Lüge.
+7. **⚠️ `recT()` läuft über `performance.now()`, nicht über die Zeit des letzten
+   Bildes.** Ereignisse werden auch zwischen zwei Bildern ausgelöst; im Test standen
+   sonst NEGATIVE Zeitstempel im Bericht (Tab im Hintergrund, Bildschleife angehalten).
+8. **⚠️ Die Situation wird nur alle 500 ms neu bestimmt** (`context()`): Halle · Rampe ·
+   bodennah · Atmosphäre · Orbit · Karte · EVA · Rover · gelandet · Fotomodus ·
+   Admin-Cam · Windkanal, jeweils mit Körper (»bei Monti«) und Zusatz
+   »+Booster-Cam«. Das kostet nichts und trennt die Abschnitte sauber.
+9. **⚠️ Seltene, teure Aktionen werden als EREIGNIS gebucht** und dem Ruckler
+   zugeordnet, in dessen Bild sie liefen: Flugstart, Boden verankern, Rakete neu,
+   Stufe, Bäume setzen, Zielringe, Umgebungskarte, Objekte im All, Halle-Neubau. Ohne
+   diese Zuordnung steht im Bericht nur »400-ms-Hänger« und niemand weiß, woher.
+
+### Inhalt des Berichts (JSON)
+
+`system` (GPU-Name über `WEBGL_debug_renderer_info`, Kerne, Speicher, Bildschirm,
+Fenster, Zeichenfläche, dpr, Browser, Protokoll, Heap) · `einstellungen` (Grafikstufe
+und alle Regler dahinter) · `spielstand` · `gesamt` und `abschnitte` je Situation
+(fps Median und 1 %-Tief, ms-Perzentile, cpuMittel, cpuAnteil, Draw-Calls, Dreiecke,
+Phasen in ms) · `spitzen` (bis 120 Ruckler einzeln, mit Phasen und auslösender Aktion) ·
+`ereignisse` · `verlauf` (eine Zeile je Sekunde: fps, ms, CPU, Draw-Calls, Dreiecke,
+Texturen, Geometrien, Heap, Situation – daran sieht man Einbrüche über die ZEIT, also
+Überhitzung, wachsende Szene oder volllaufenden Speicher).
+
+### Verifiziert
+
+Tastenzyklus 2→0→1→2→0 · Aufzeichnung starten/stoppen/erneut öffnen · Escape schließt ·
+Situationserkennung Halle/Menü/Rampe/bodennah/Karte/Fotomodus je korrekt · Panel
+verschwindet im Fotomodus (es hängt am `<body>`, die CSS-Regel `#flight.photo > *`
+erfasst es nicht) · Modus überlebt den Neustart (localStorage) · Download über
+`data:`-URL bei `file://` und Blob über den Webserver (dieselbe Regel wie bei
+`savePhoto`) · GPU korrekt erkannt (»ANGLE (AMD, AMD Radeon RX 5700 XT …, D3D11)«) ·
+JSON 7 KB · keine Konsolenfehler · Spiel mit ausgeschalteter Anzeige unverändert.
+
+**Erste Messung nebenbei** (Mittel, 649×1068 @dpr 1,4, RX 5700 XT, an der Rampe):
+Render 2,0 ms · HUD 0,5 ms · Physik 0,1 ms · Navball 0,2 ms · **Kachelkugel 9,5 ms in
+einem Bild** (`chunkMs` steht auf 3,5 – das Backbudget wird also deutlich gerissen,
+sobald viele Kacheln gleichzeitig fällig sind). 289 Draw-Calls, 456k Dreiecke.
+
+### Beim Übertragen nach HSP beachten
+
+Reines Werkzeug, keine Spielmechanik – die Logik ist 1:1 übertragbar. Zu übersetzen
+sind die Oberflächentexte (Overlay, Bericht-Fenster, Optionen-Karte, KEYMAP) und die
+Feldnamen im JSON, falls der Bericht englisch sein soll. Die gemessenen Methodennamen
+in `Perf.patch` müssen auf die HSP-Namen gezogen werden; `wrap` prüft mit
+`typeof obj[name] !== "function"` und überspringt still, was es nicht gibt – ein
+vergessener Name fällt also nur dadurch auf, dass die Phase im Bericht 0 bleibt.

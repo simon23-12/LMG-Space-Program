@@ -174,6 +174,46 @@ Zündung, danach endlos das Volllast-Stück, solange gebrannt wird.
   Beim Screenwechsel greift `stopRaptor()` hart – ohne laufende Frame-Schleife bliebe der Ton
   sonst stehen. Bei Pause ist `engOn` false.
 
+### 📊 Technik-Messung (`Perf`) – FPS-Anzeige [F2] & Leistungsbericht [F4]
+Werkzeug für die Live-Tests an den Schulrechnern (September 2026, Wunsch Simon).
+[F2] schaltet die Anzeige durch (aus → FPS-Zeile oben Mitte → ausführliches Panel oben
+links mit Verlaufskurve), [F4] zeichnet auf und gibt am Ende Zusammenfassung + JSON aus,
+[⇧F4] öffnet den letzten Bericht erneut. Dieselben Schalter in den ⚙️ Optionen (Karte
+»📊 Technik-Messung«, `renderPerfOptions`) – auf Notebooks liegen die F-Tasten hinter Fn.
+F2/F4 sind die einzigen Funktionstasten, die kein Browser selbst belegt.
+- ⚠️⚠️ **KEINE Messpunkte im Spielcode.** `Perf.wrap`/`patch` legt sich beim Einschalten
+  um die vorhandenen Methoden (`Flight.frame`/`step`/`renderScene`/`drawHUD`/`predict`/
+  `updateBoosterCam`/`VAB.frame`/`PartIcons.frame`/…); ausgeschaltet kostet das ein
+  `if(!Perf.on)` je Aufruf. Fest verdrahtete Messpunkte veralten und laufen mit dem
+  gemessenen Code auseinander. `patchLate` fasst `Flight.planetChunks.update` nach –
+  die Kachelkugel entsteht erst im Flug.
+- ⚠️ **Die Bildrate misst ein EIGENER `requestAnimationFrame`**, kein Haken in einer
+  frame()-Methode: nur so wird auf JEDEM Bildschirm gemessen und auch dann, wenn das
+  Spiel gerade nichts zeichnet.
+- ⚠️⚠️ **Perzentile über ein HISTOGRAMM** (540 Klassen, 0,25 ms fein bis 60 ms) statt
+  über eine Liste aller Bildzeiten – eine Doppelstunde sind 200.000 Bilder. Bericht
+  gemessen 7 KB. Gegenprobe an 600 bekannten Werten: Median 18,5 gegen 18,4 (halbe
+  Klassenbreite), p99 exakt.
+- ⚠️⚠️ **`cpuAnteil` ist die Kernzahl:** Anteil der Bilder, in denen die JS-Zeit über
+  70 % der Bildzeit lag. Hoch = prozessorgebunden (Draw-Calls, DOM, Physik), niedrig =
+  Grafikkarte oder 60-Hz-Takt (Auflösung, Füllrate, Shader). Ohne diese Unterscheidung
+  optimiert man die falsche Hälfte.
+- ⚠️ `renderer.info.autoReset = false` während der Messung (eigenes `reset()` am
+  Bildende): sonst zählt `info` nur den LETZTEN `render()`-Aufruf – bei Bloom sind das
+  sieben Pässe plus Navball plus Booster-PiP.
+- ⚠️ Bildabstände > 700 ms zählen als »Unterbrechung« und fallen aus der Statistik
+  (Tabwechsel, offenes Menü); `recT()` läuft über `performance.now()`, nicht über die
+  Zeit des letzten Bildes (sonst negative Zeitstempel, wenn die Bildschleife steht).
+- ⚠️ Teure Einzelaktionen werden als EREIGNIS gebucht und dem Ruckler zugeordnet, in
+  dessen Bild sie liefen (Flugstart, `reanchorGround`, `rebuildRocket`, `stage`,
+  `placeTrees`, `updateEnv`, `spawnAssets`, VAB-Neubau) – sonst steht im Bericht nur
+  »400-ms-Hänger« ohne Ursache. Die Situation (`context()`) wird alle 500 ms bestimmt.
+- ⚠️ Das Panel hängt am `<body>`, nicht an `#flight` – die Regel `#flight.photo > *`
+  erfasst es also nicht; `draw()` blendet es im Fotomodus selbst aus.
+- Erste Messung (Mittel, 649×1068 @1,4, RX 5700 XT, Rampe): Render 2,0 · HUD 0,5 ·
+  Physik 0,1 · Navball 0,2 ms, 289 Draw-Calls, 456k Dreiecke – und **Kachelkugel 9,5 ms
+  in einem Bild**, obwohl `chunkMs` auf 3,5 steht.
+
 ## ⚠️⚠️ sRGB-Farbpipeline wurde PROBIERT und wieder entfernt (August 2026)
 **Nicht nochmal einbauen, ohne vorher diesen Abschnitt zu lesen.**
 Der Renderer läuft bewusst weiter auf three-Standard (`LinearEncoding`,

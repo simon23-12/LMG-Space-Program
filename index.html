@@ -323,6 +323,18 @@ input[type=file]{display:none;}
       und ein Hilferuf am Nebentisch ist in einem Satz erklärt.</div>
     <div class="keymap" id="optKeys"></div>
   </div>
+  <!-- ⚠️ Dieselben zwei Schalter wie [F2]/[F4]. Auf vielen Notebooks liegen
+       die F-Tasten hinter der Fn-Taste – ohne Knöpfe wäre das Werkzeug dort
+       schlicht unerreichbar. -->
+  <div class="opt-card">
+    <h3>📊 Technik-Messung</h3>
+    <div class="sub">Zeigt die Bildrate an und zeichnet auf Wunsch einen <b>Leistungsbericht</b>
+      auf. Gedacht fürs Testen an den Schulrechnern: Der Bericht sagt, in welcher Situation
+      es klemmt und woran es liegt – damit die nächste Optimierung an Messwerten hängt und
+      nicht an Vermutungen.</div>
+    <div class="opt-choice" id="optPerf"></div>
+    <div class="opt-note" id="optPerfNote"></div>
+  </div>
 </div>
 
 <!-- VAB -->
@@ -610,6 +622,62 @@ input[type=file]{display:none;}
   </div>
 </div>
 
+<!-- =================================================================
+     📊 TECHNIK-MESSUNG – FPS-Anzeige [F2] und Leistungsbericht [F4]
+     Nur fürs Testen an den Schulrechnern gedacht; im Normalbetrieb ist
+     alles aus und kostet nichts (s. `Perf` im Skript).
+     ⚠️ Das Panel liegt bewusst ÜBER dem HUD (z-index 45): Wer misst,
+     schaut auf die Zahlen. Die kompakte Stufe steht dafür oben MITTE
+     und verdeckt gar nichts.
+     ================================================================= -->
+<style>
+#perfHud{display:none;position:fixed;z-index:45;pointer-events:none;font-family:ui-monospace,Consolas,monospace;
+  background:rgba(6,10,20,.86);border:1px solid var(--blue-dark);border-radius:8px;
+  padding:5px 9px;font-size:12px;line-height:1.45;color:var(--text);
+  backdrop-filter:blur(3px);white-space:nowrap;}
+#perfHud.small{top:6px;left:50%;transform:translateX(-50%);}
+#perfHud.big{top:12px;left:12px;min-width:266px;}
+#perfHud .fps{font-size:17px;font-weight:bold;font-variant-numeric:tabular-nums;}
+#perfHud .dim{color:var(--muted);}
+#perfHud canvas{display:block;margin:4px 0 3px;width:250px;height:40px;
+  background:rgba(0,0,0,.35);border-radius:4px;}
+#perfHud.small canvas,#perfHud.small #perfDetail{display:none;}
+#perfRec{color:var(--red);font-weight:bold;}
+#perfModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:90;
+  align-items:center;justify-content:center;}
+#perfModal .box{background:var(--panel);border:2px solid var(--orange);border-radius:14px;
+  max-width:780px;width:92%;max-height:88vh;overflow:auto;padding:22px;}
+#perfModal h2{color:var(--orange);margin-bottom:10px;}
+#perfModal pre{background:#070b16;border:1px solid var(--blue-dark);border-radius:8px;
+  padding:10px;font-size:12.5px;line-height:1.5;overflow:auto;max-height:40vh;white-space:pre-wrap;}
+#perfModal textarea{width:100%;height:90px;background:#070b16;color:var(--muted);
+  border:1px solid var(--blue-dark);border-radius:8px;font-size:11px;padding:8px;margin-top:10px;}
+</style>
+<div id="perfHud" class="small">
+  <div id="perfMain"></div>
+  <canvas id="perfSpark" width="250" height="40"></canvas>
+  <div id="perfDetail"></div>
+  <div id="perfRec"></div>
+</div>
+<div id="perfModal">
+  <div class="box">
+    <h2>📊 Leistungsbericht</h2>
+    <div id="perfSum" style="font-size:14px;line-height:1.6;"></div>
+    <pre id="perfPre"></pre>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+      <button class="btn orange" onclick="Perf.download()">💾 Als Datei speichern</button>
+      <button class="btn" onclick="Perf.copy()">📋 In die Zwischenablage</button>
+      <button class="btn" onclick="Perf.closeModal()">Schließen</button>
+    </div>
+    <div class="opt-note" style="margin-top:10px;">Die Datei (<b>JSON</b>) ist für die
+      Weiterentwicklung gedacht – einfach an Claude schicken. Falls der Download am
+      Schulrechner gesperrt ist: Text kopieren und in eine Mail einfügen. Der Bericht
+      bleibt außerdem in diesem Browser gespeichert und lässt sich mit
+      <b>[⇧ F4]</b> erneut öffnen.</div>
+    <textarea id="perfJson" readonly onclick="this.select()"></textarea>
+  </div>
+</div>
+
 <script>
 "use strict";
 /* =================================================================
@@ -767,6 +835,14 @@ const KEYMAP = [
                     "(WASD schieben, Q/E hoch/runter) und das HUD verschwindet. "+
                     "Mit [⏎] wird das Bild als PNG gespeichert."]
   ]},
+  {group:"Technik-Messung (fürs Testen)", keys:[
+    ["F2",   "<b>Bildrate anzeigen</b> – durchschalten: aus → kleine Zeile oben → "+
+             "ausführlich (Rechenzeit je Teilbereich, Zeichenaufrufe, Verlaufskurve)"],
+    ["F4",   "<b>Leistungsbericht aufzeichnen</b> starten und beenden. Am Ende steht auf "+
+             "dem Schirm, in welcher Situation es geruckelt hat; die Datei dazu lässt sich "+
+             "weitergeben"],
+    ["⇧ F4", "den zuletzt aufgezeichneten Bericht noch einmal öffnen"]
+  ]},
   {group:"Nur im Training", keys:[
     ["U", "∞ Tank – unbegrenzter Treibstoff (Sandbox & Tutorials)"]
   ]}
@@ -798,6 +874,7 @@ function renderOptions(){
     q.info + "<br>Schatten: <b>" + (q.shadow ? "an" : "aus") +
     "</b> · Bildschärfe: <b>" + (gfxPixelRatio()/dpr*100).toFixed(0) + "%</b>" +
     " · Bäume: <b>" + q.trees + "</b>";
+  renderPerfOptions();
   for(const [key, sl, val] of [["music","optMusic","optMusicVal"], ["sfx","optSfx","optSfxVal"],
                                ["shake","optShake","optShakeVal"]]){
     const s = document.getElementById(sl);
@@ -805,6 +882,34 @@ function renderOptions(){
     const v = document.getElementById(val);
     if(v) v.textContent = Math.round(Settings[key]*100) + "%";
   }
+}
+/* Die beiden Schalter der Technik-Messung (s. `Perf`). Steht bewusst in einer
+   eigenen Funktion: `renderOptions` läuft schon beim Start, `Perf` wird erst
+   ganz unten deklariert – der Zugriff muss also abgesichert sein. */
+function renderPerfOptions(){
+  const box = document.getElementById("optPerf");
+  if(!box || typeof Perf === "undefined") return;
+  box.innerHTML = "";
+  ["Anzeige aus", "FPS-Zeile", "Ausführlich"].forEach((t, i)=>{
+    const b = document.createElement("button");
+    b.textContent = t;
+    if(Perf.mode === i) b.className = "on";
+    b.onclick = ()=>{ Perf.setMode(i); renderPerfOptions(); };
+    box.appendChild(b);
+  });
+  const r = document.createElement("button");
+  r.textContent = Perf.rec ? "⏹ Aufzeichnung beenden" : "⏺ Bericht aufzeichnen";
+  if(Perf.rec) r.className = "on";
+  r.onclick = ()=>{ Perf.toggleRec(); renderPerfOptions(); };
+  box.appendChild(r);
+  const note = document.getElementById("optPerfNote");
+  if(note) note.innerHTML =
+    "Tasten: <b>[F2]</b> schaltet die Anzeige durch, <b>[F4]</b> startet und beendet die "+
+    "Aufzeichnung, <b>[⇧ F4]</b> öffnet den letzten Bericht erneut. Die Aufzeichnung läuft "+
+    "über alle Bildschirme hinweg (Halle, Flug, Karte, Admin-Cam) und stoppt nach 90 Minuten "+
+    "von selbst. Am Ende kommt eine Zusammenfassung auf den Schirm und eine JSON-Datei zum "+
+    "Weitergeben." +
+    (Perf.rec ? " <b style='color:var(--red)'>⏺ Läuft gerade.</b>" : "");
 }
 /* Auflösung: Der Renderer zeichnet standardmäßig in CSS-Pixeln, auf einem
    HiDPI-Bildschirm (devicePixelRatio 1,5–2) also in halber Auflösung, die
@@ -24365,8 +24470,588 @@ function toggleMusic(){
 /* =================================================================
    Hauptschleife & Init
    ================================================================= */
+/* =================================================================
+   📊 TECHNIK-MESSUNG  (`Perf`) – FPS-Anzeige [F2] & Bericht [F4]
+   -----------------------------------------------------------------
+   Werkzeug für die Testwochen an den Schulrechnern. Zwei Dinge:
+   1. eine FPS-Anzeige in drei Stufen ([F2]: aus → klein → ausführlich),
+   2. eine AUFZEICHNUNG ([F4]), die am Ende einen Bericht als JSON
+      ausgibt – Bildraten, Ruckler samt Ursache, Draw-Calls, GPU,
+      Grafikstufe. Genau die Daten, aus denen sich hinterher entscheiden
+      lässt, WO eine Optimierung überhaupt etwas bringt.
+
+   ⚠️⚠️ NULL MESSPUNKTE IM SPIELCODE: gemessen wird über Wrapper, die
+   sich beim Einschalten um die vorhandenen Methoden legen (`wrap`).
+   Solange nichts läuft, ist der Zusatzaufwand ein `if(!Perf.on)` je
+   Aufruf. Grund ist Erfahrung aus diesem Projekt: Messpunkte, die fest
+   im Spielcode stehen, veralten und laufen mit dem gemessenen Code
+   auseinander – hier kann das nicht passieren, weil es keine gibt.
+
+   ⚠️ Die BILDRATE misst ein EIGENER requestAnimationFrame (`tick`), kein
+   Haken in `Flight.frame`/`VAB.frame`: Nur so wird auf JEDEM Bildschirm
+   gemessen (Halle, Flug, Admin-Cam, Windkanal, Universum) und auch dann,
+   wenn das Spiel gerade gar nichts zeichnet – ein stehendes Bild ist beim
+   Suchen nach Hängern die interessanteste Messung überhaupt.
+
+   ⚠️ Perzentile laufen über ein HISTOGRAMM, nicht über eine Liste aller
+   Bildzeiten: Eine Doppelstunde sind 200.000 Bilder. So bleibt der
+   Speicherbedarf konstant (540 Klassen je Situation, 0,25 ms fein bis
+   60 ms) und der Bericht klein genug zum Verschicken.
+
+   ⚠️⚠️ Zwei Zahlen entscheiden über den Engpass, deshalb stehen sie
+   nebeneinander: `cpu` (die JS-Zeit, die wir im Griff haben) und die
+   BILDZEIT (Abstand zweier Bilder). Sind sie fast gleich, rechnet der
+   Prozessor zu lange – dann helfen weniger Draw-Calls, weniger DOM,
+   weniger Physik. Klafft eine Lücke, wartet der Prozessor auf die
+   Grafikkarte oder auf den 60-Hz-Takt des Bildschirms – dann helfen nur
+   Auflösung, Füllrate und Shader. `cpuAnteil` im Bericht sagt das je
+   Situation in EINER Zahl.
+   ================================================================= */
+const Perf = {
+  MODE_KEY:"lmgPerfMode", REP_KEY:"lmgPerfLast",
+  VERSION: 1,
+  mode: 0,                 // 0 aus · 1 kompakt · 2 ausführlich
+  on: false,               // misst gerade (Anzeige an ODER Aufzeichnung)
+  rec: null,               // laufende Aufzeichnung
+  raf: null, last: 0, cur: null, patched: false,
+  spark: new Float64Array(250), si: 0, sn: 0,
+  ring: new Float64Array(150), ri: 0, rn: 0,   // fürs Overlay (1 % Tief)
+  _txt: 0, _spark: 0, _ctx: "", _ctxAt: 0, _flash: null,
+  lastReport: null,
+
+  /* ---------- Ein- und Ausschalten ------------------------------- */
+  setMode(m){
+    this.mode = ((m % 3) + 3) % 3;
+    try{ localStorage.setItem(this.MODE_KEY, String(this.mode)); }catch(e){}
+    const el = document.getElementById("perfHud");
+    if(el){
+      el.className = this.mode === 2 ? "big" : "small";
+      el.style.display = this.mode ? "block" : "none";
+    }
+    this.sync();
+  },
+  cycle(){ this.setMode(this.mode + 1); },
+  /* Gemessen wird, wenn die Anzeige an ist ODER aufgezeichnet wird. */
+  sync(){
+    const want = this.mode > 0 || !!this.rec;
+    if(want === this.on) return;
+    this.on = want;
+    if(want){
+      this.patch();
+      this.cur = this.blank();
+      this.last = 0;
+      /* ⚠️ `renderer.info` zählt sonst nur den LETZTEN render()-Aufruf
+         eines Bildes – bei Bloom sind das sieben Pässe plus Navball plus
+         Booster-PiP. Also selbst zurücksetzen, dann steht dort die Summe
+         des ganzen Bildes. Beim Ausschalten zurückstellen. */
+      for(const r of this.renderers()) r.info.autoReset = false;
+      const step = ()=>{ this.raf = requestAnimationFrame(step); this.tick(); };
+      step();
+    }else{
+      if(this.raf !== null) cancelAnimationFrame(this.raf);
+      this.raf = null;
+      for(const r of this.renderers()){ r.info.autoReset = true; r.info.reset(); }
+    }
+  },
+  renderers(){
+    const out = [];
+    for(const r of [typeof VAB!=="undefined" && VAB.renderer,
+                    typeof Flight!=="undefined" && Flight.renderer,
+                    typeof Flight!=="undefined" && Flight.pipRenderer,
+                    typeof AdminCam!=="undefined" && AdminCam.renderer,
+                    typeof CFD!=="undefined" && CFD.renderer]){
+      if(r && r.info) out.push(r);
+    }
+    return out;
+  },
+
+  /* ---------- Messpunkte anlegen (einmalig) ---------------------- */
+  blank(){ return {cpu:0, physik:0, render:0, navball:0, hud:0, flare:0,
+                   predict:0, pip:0, kacheln:0, crew:0, icons:0, ev:null}; },
+  wrap(obj, name, key, asEvent){
+    if(!obj || typeof obj[name] !== "function" || obj[name]._perf) return;
+    const orig = obj[name], P = this;
+    const f = function(){
+      if(!P.on) return orig.apply(this, arguments);
+      const t0 = performance.now();
+      const r = orig.apply(this, arguments);
+      const ms = performance.now() - t0;
+      if(asEvent) P.event(key, ms); else P.cur[key] += ms;
+      return r;
+    };
+    f._perf = true;
+    obj[name] = f;
+  },
+  patch(){
+    if(this.patched) return;
+    this.patched = true;
+    const F = typeof Flight !== "undefined" ? Flight : null;
+    if(F){
+      this.wrap(F, "frame",           "cpu");
+      this.wrap(F, "step",            "physik");
+      this.wrap(F, "renderScene",     "render");
+      this.wrap(F, "renderNavball",   "navball");
+      this.wrap(F, "drawNavball",     "navball");
+      this.wrap(F, "drawHUD",         "hud");
+      this.wrap(F, "drawLensflare",   "flare");
+      this.wrap(F, "drawCrew",        "crew");
+      this.wrap(F, "predict",         "predict");
+      this.wrap(F, "updateBoosterCam","pip");
+      /* Seltene, TEURE Einzelaktionen als Ereignis – sie erklären die
+         dicksten Ausreißer (der Flugstart backt Texturen, `reanchorGround`
+         die Küstentabelle). Ohne diese Zuordnung steht im Bericht nur
+         "400-ms-Hänger" und niemand weiß, woher er kam. */
+      this.wrap(F, "start",           "Flugstart",       true);
+      this.wrap(F, "reanchorGround",  "Boden verankern", true);
+      this.wrap(F, "rebuildRocket",   "Rakete neu",      true);
+      this.wrap(F, "stage",           "Stufe",           true);
+      this.wrap(F, "placeTrees",      "Bäume setzen",    true);
+      this.wrap(F, "buildGoalRings",  "Zielringe",       true);
+      this.wrap(F, "updateEnv",       "Umgebungskarte",  true);
+      this.wrap(F, "spawnAssets",     "Objekte im All",  true);
+    }
+    if(typeof VAB !== "undefined"){
+      this.wrap(VAB, "frame",   "cpu");
+      this.wrap(VAB, "rebuild", "Halle: Rakete neu",    true);
+      this.wrap(VAB, "refresh", "Halle: aktualisieren", true);
+    }
+    if(typeof PartIcons !== "undefined") this.wrap(PartIcons, "frame", "icons");
+    if(typeof AdminCam  !== "undefined") this.wrap(AdminCam,  "frame", "cpu");
+    if(typeof CFD       !== "undefined") this.wrap(CFD,       "frame", "cpu");
+  },
+  /* Die Kachelkugel entsteht erst im Flug und kann neu gebaut werden –
+     deshalb wird ihr `update` beim ersten Sehen nachträglich gefasst. */
+  patchLate(){
+    const pc = typeof Flight !== "undefined" && Flight.planetChunks;
+    if(pc && pc.update && !pc.update._perf) this.wrap(pc, "update", "kacheln");
+  },
+  event(name, ms){
+    if(!this.cur) return;
+    (this.cur.ev || (this.cur.ev = [])).push([name, Math.round(ms*10)/10]);
+    if(this.rec && ms >= 4 && this.rec.ev.length < 800)
+      this.rec.ev.push({t:this.recT(), was:name, ms:Math.round(ms*10)/10});
+  },
+
+  /* ---------- Der Messtakt --------------------------------------- */
+  tick(){
+    const now = performance.now();
+    const prev = this.last; this.last = now;
+    const c = this.cur; this.cur = this.blank();
+    this.patchLate();
+    // Zeichenaufrufe & Dreiecke des Bildes einsammeln, dann Zähler nullen
+    let calls = 0, tris = 0, tex = 0, geo = 0;
+    for(const r of this.renderers()){
+      calls += r.info.render.calls; tris += r.info.render.triangles;
+      tex += r.info.memory.textures; geo += r.info.memory.geometries;
+      r.info.reset();
+    }
+    if(!prev) return;                      // erstes Bild hat keinen Abstand
+    const dt = now - prev;
+    /* ⚠️ Tab-Wechsel, Alt-Tab und offene Menüs erzeugen Sekunden-Deltas.
+       Als "Ruckler" gezählt wären sie eine glatte Lüge – also getrennt
+       zählen und aus der Statistik nehmen. */
+    if(dt > 700){ if(this.rec) this.rec.pausen++; return; }
+
+    const cpu = c.cpu, ctx = this.context();
+    this.spark[this.si] = dt; this.si = (this.si+1) % this.spark.length;
+    if(this.sn < this.spark.length) this.sn++;
+    this.ring[this.ri] = dt; this.ri = (this.ri+1) % this.ring.length;
+    if(this.rn < this.ring.length) this.rn++;
+
+    if(this.rec) this.record(dt, cpu, c, ctx, calls, tris, tex, geo);
+    if(this.mode) this.draw(dt, cpu, c, calls, tris, tex, geo);
+  },
+
+  /* In welcher SITUATION läuft das Spiel gerade? Nur alle 500 ms neu
+     bestimmt – das trennt jeden Abschnitt sauber und kostet nichts. */
+  context(){
+    const now = this.last;
+    if(this._ctx && now - this._ctxAt < 500) return this._ctx;
+    this._ctxAt = now;
+    let s = "?";
+    try{
+      const vis = id=>{ const e = document.getElementById(id);
+                        return e && e.style.display !== "none"; };
+      if(vis("adminCam")) s = "Admin-Cam";
+      else if(vis("cfd")) s = "Windkanal";
+      else{
+        const a = document.querySelector(".screen.active");
+        const id = a ? a.id : "?";
+        if(id === "vab") s = "Halle";
+        else if(id !== "flight") s = {menu:"Hauptmenü", tech:"Forschung",
+              missions:"Missionen", universe:"Universum", options:"Optionen"}[id] || id;
+        else{
+          const F = Flight;
+          const b = F.body(), alt = F.pos.distanceTo(F.bodyCenter(b)) - b.R;
+          const wo = b === LEIBNIZ ? "" : " bei " + b.name.replace(/[^0-9A-Za-zÄÖÜäöüß ]/g,"").trim();
+          if(F.photo)       s = "Flug: Fotomodus";
+          else if(F.paused) s = "Flug: Pause";
+          else if(F.map)    s = "Flug: Karte";
+          else if(F.rover)  s = "Flug: Rover";
+          else if(F.eva)    s = "Flug: Außeneinsatz";
+          else if(F.landed) s = (F.flew ? "Flug: gelandet" : "Flug: Rampe") + wo;
+          else if(alt < 16000)  s = "Flug: bodennah" + wo;
+          else if(alt < 70000)  s = "Flug: Atmosphäre" + wo;
+          else if(alt < 3e6)    s = "Flug: Orbit" + wo;
+          else s = "Flug: weit draußen";
+          if(F.booster && !F.booster.doneT) s += " +Booster-Cam";
+        }
+      }
+    }catch(e){ s = "?"; }
+    return (this._ctx = s);
+  },
+
+  /* ---------- Aufzeichnung --------------------------------------- */
+  /* ⚠️ `performance.now()` und NICHT `this.last`: Ereignisse werden auch
+     zwischen zwei Bildern ausgelöst (Klick, Tastendruck), und wenn der
+     Browser die Bildschleife anhält – Tab im Hintergrund –, steht `last`
+     minutenlang still. Im Test standen deshalb NEGATIVE Zeitstempel im
+     Bericht. */
+  recT(){ return this.rec ? Math.round((performance.now() - this.rec.t0)/100)/10 : 0; },
+  bin(ms){ return ms < 60 ? Math.min(239, Math.max(0, Math.round(ms*4)))
+                          : Math.min(539, 240 + Math.round(ms - 60)); },
+  msOf(bin){ return bin < 240 ? bin/4 : 60 + (bin - 240); },
+  pctl(bins, n, p){
+    let need = n*p, s = 0;
+    for(let i=0;i<540;i++){ s += bins[i]; if(s >= need) return this.msOf(i); }
+    return this.msOf(539);
+  },
+  bucket(map, key){
+    let b = map[key];
+    if(!b) b = map[key] = {n:0, bins:new Uint32Array(540), sum:0, max:0, cpu:0,
+                           cpuBound:0, calls:0, tris:0, phas:{}};
+    return b;
+  },
+  record(dt, cpu, c, ctx, calls, tris, tex, geo){
+    const R = this.rec, t = this.recT();
+    R.n++;
+    for(const b of [R.all, this.bucket(R.byCtx, ctx)]){
+      b.n++; b.bins[this.bin(dt)]++; b.sum += dt; b.cpu += cpu;
+      if(dt > b.max) b.max = dt;
+      if(cpu > dt*0.7) b.cpuBound++;
+      b.calls += calls; b.tris += tris;
+      for(const k in c) if(k !== "ev" && k !== "cpu")
+        b.phas[k] = (b.phas[k] || 0) + c[k];
+    }
+    // Sekundenweiser Verlauf – daran sieht man Einbrüche über die ZEIT
+    // (Überhitzung, volllaufender Speicher, wachsende Szene).
+    const sec = Math.floor(t);
+    if(!R.sec || R.sec.s !== sec){
+      this.flushSec();
+      R.sec = {s:sec, n:0, sum:0, max:0, cpu:0, calls:0, tris:0, ctx:ctx,
+               tex:tex, geo:geo, heap:this.heap()};
+    }
+    const S = R.sec;
+    S.n++; S.sum += dt; S.cpu += cpu; S.calls += calls; S.tris += tris;
+    if(dt > S.max){ S.max = dt; S.ctx = ctx; }
+    // Ausreißer einzeln festhalten – MIT dem, was in dem Bild gelaufen ist
+    if(dt >= R.spikeMs){
+      R.spikeN++;
+      if(R.spikes.length < 400){
+        const o = {t:t, bild:Math.round(dt*10)/10, cpu:Math.round(cpu*10)/10, wo:ctx};
+        for(const k in c) if(k !== "ev" && c[k] >= 0.5) o[k] = Math.round(c[k]*10)/10;
+        const ev = c.ev && c.ev.filter(e=>e[1] >= 0.5);
+        if(ev && ev.length) o.aktion = ev.map(e=>e[0] + " " + e[1] + " ms").join(", ");
+        R.spikes.push(o);
+      }
+    }
+    if(t > 5400) this.stop();              // Notbremse nach 90 Minuten
+  },
+  flushSec(){
+    const R = this.rec; if(!R || !R.sec || !R.sec.n) return;
+    const S = R.sec;
+    R.verlauf.push([S.s, Math.round(S.n/Math.max(1e-6, S.sum/1000)),
+                    Math.round(S.sum/S.n*10)/10, Math.round(S.max*10)/10,
+                    Math.round(S.cpu/S.n*10)/10, Math.round(S.calls/S.n),
+                    Math.round(S.tris/S.n/1000), S.tex, S.geo, S.heap, S.ctx]);
+    R.sec = null;
+  },
+  heap(){
+    const m = performance.memory;
+    return m ? Math.round(m.usedJSHeapSize/1048576) : 0;
+  },
+  start(){
+    const box = {};
+    this.rec = {t0: performance.now(), n:0, pausen:0, spikeMs:50, spikeN:0,
+                spikes:[], ev:[], verlauf:[], sec:null,
+                all:this.bucket(box, "all"), byCtx:{}};
+    this.sync();
+    if(!this.mode) this.setMode(1);
+    this.flash("⏺ Aufzeichnung läuft – [F4] beendet sie");
+  },
+  stop(){
+    if(!this.rec) return;
+    this.flushSec();
+    const rep = this.build();
+    this.rec = null;
+    this.sync();
+    this.lastReport = rep;
+    try{ localStorage.setItem(this.REP_KEY, JSON.stringify(rep)); }catch(e){}
+    this.showModal(rep);
+  },
+  toggleRec(){ this.rec ? this.stop() : this.start(); },
+
+  /* ---------- Bericht bauen -------------------------------------- */
+  gpu(){
+    try{
+      const r = this.renderers()[0]; if(!r) return "?";
+      const gl = r.getContext();
+      const d = gl.getExtension("WEBGL_debug_renderer_info");
+      return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) + " | " +
+                 gl.getParameter(d.UNMASKED_VENDOR_WEBGL)
+               : gl.getParameter(gl.RENDERER) + " (Name verborgen)";
+    }catch(e){ return "?"; }
+  },
+  statOf(b){
+    if(!b || !b.n) return null;
+    const p = q=>Math.round(this.pctl(b.bins, b.n, q)*10)/10;
+    const fps = ms=>Math.round(1000/Math.max(0.01, ms)*10)/10;
+    const o = {bilder:b.n, anteil:0,
+      fpsMittel: Math.round(b.n/(b.sum/1000)*10)/10,
+      fpsMedian: fps(p(0.5)), fps1Prozent: fps(p(0.99)),
+      msMedian: p(0.5), ms95: p(0.95), ms99: p(0.99),
+      msMax: Math.round(b.max*10)/10,
+      cpuMittel: Math.round(b.cpu/b.n*100)/100,
+      cpuAnteil: Math.round(b.cpuBound/b.n*100),
+      drawCalls: Math.round(b.calls/b.n), dreieckeK: Math.round(b.tris/b.n/1000),
+      phasen:{}};
+    for(const k in b.phas){
+      const v = Math.round(b.phas[k]/b.n*1000)/1000;
+      if(v >= 0.01) o.phasen[k] = v;
+    }
+    return o;
+  },
+  build(){
+    const R = this.rec, dauer = (performance.now() - R.t0)/1000;
+    const ges = this.statOf(R.all) || {bilder:0, fpsMedian:0, fps1Prozent:0,
+      msMedian:0, ms95:0, msMax:0, cpuMittel:0, cpuAnteil:0, drawCalls:0, dreieckeK:0};
+    const abschnitte = {};
+    for(const k in R.byCtx){
+      const s = this.statOf(R.byCtx[k]);
+      if(s && s.bilder >= 30){ s.anteil = Math.round(s.bilder/R.n*100); abschnitte[k] = s; }
+    }
+    const q = Settings.q, pr = gfxPixelRatio();
+    const cv = (Flight.renderer && Flight.renderer.domElement) || {width:0, height:0};
+    const rep = {
+      art:"LMG Space Program – Leistungsbericht", version:this.VERSION,
+      datum:new Date().toISOString(), dauerSek:Math.round(dauer),
+      zusammenfassung:[],
+      system:{
+        gpu:this.gpu(),
+        kerne:navigator.hardwareConcurrency || 0,
+        speicherGB:navigator.deviceMemory || 0,
+        bildschirm:screen.width + "x" + screen.height,
+        fenster:innerWidth + "x" + innerHeight,
+        zeichenflaeche:cv.width + "x" + cv.height,
+        dpr:window.devicePixelRatio || 1, dprGenutzt:pr,
+        browser:navigator.userAgent, protokoll:location.protocol,
+        heapMB:this.heap()
+      },
+      einstellungen:{grafik:Settings.gfx, stufe:q.name, dpr:q.dpr,
+        schattenHalle:q.shadow, schattenFlug:q.flightShadow, bloom:q.bloom,
+        baeume:q.trees, kachelTiefe:q.chunkD, kachelAbstand:q.chunkK,
+        kachelBudgetMs:q.chunkMs, wackeln:Settings.shake},
+      spielstand:{sandbox:!!Game.sandbox, objekteImAll:(Game.assets||[]).length,
+        raketenteile:(Flight.v && Flight.v.stack) ? Flight.v.stack.length : 0,
+        tutorial:(typeof Tut!=="undefined" && Tut.active) ? Tut.active.id : null},
+      gesamt:ges,
+      pausen:R.pausen,
+      ruckler:{abMs:R.spikeMs, anzahl:R.spikeN, gelistet:Math.min(400, R.spikes.length)},
+      abschnitte:abschnitte,
+      spitzen:R.spikes.sort((a,b)=>b.bild - a.bild).slice(0,120),
+      ereignisse:R.ev,
+      verlaufSpalten:["sek","fps","msMittel","msMax","cpuMs","drawCalls","dreieckeK",
+                      "texturen","geometrien","heapMB","situation"],
+      verlauf:R.verlauf,
+      hinweis:"Die Messung selbst kostet rund 0,1-0,3 ms je Bild. cpuAnteil = Anteil "+
+              "der Bilder, in denen die JS-Zeit ueber 70 % der Bildzeit lag (hoch = "+
+              "prozessorgebunden, niedrig = Grafikkarte oder 60-Hz-Takt). Die Phasen "+
+              "sind Mittelwerte in ms je Bild; 'Szene' ist die Differenz aus cpuMittel "+
+              "und der Summe der Phasen."
+    };
+    const L = rep.zusammenfassung;
+    L.push("Dauer " + Math.round(dauer) + " s · " + ges.bilder + " Bilder · Grafikstufe " +
+           q.name + " · " + innerWidth + "x" + innerHeight + " @dpr " + pr);
+    L.push("Bildrate: " + ges.fpsMedian + " fps im Mittel, " + ges.fps1Prozent +
+           " fps in den schlechtesten 1 % (das ist das Ruckelmaß)");
+    L.push("Bildzeit: Median " + ges.msMedian + " ms · 95 % unter " + ges.ms95 +
+           " ms · längstes Bild " + ges.msMax + " ms");
+    L.push("Rechenzeit im Skript: " + ges.cpuMittel + " ms je Bild – " + ges.cpuAnteil +
+           " % der Bilder prozessorgebunden" +
+           (ges.cpuAnteil >= 60 ? " (⇒ am Code drehen)" : " (⇒ eher Grafikkarte/Bildschirmtakt)"));
+    L.push("Zeichenaufrufe " + ges.drawCalls + " · Dreiecke " + ges.dreieckeK + "k je Bild");
+    L.push("Ruckler über " + R.spikeMs + " ms: " + R.spikeN +
+           (R.pausen ? " · " + R.pausen + " Unterbrechungen (Tabwechsel/Menü) herausgerechnet" : ""));
+    const worst = Object.entries(abschnitte).sort((a,b)=>a[1].fpsMedian - b[1].fpsMedian)[0];
+    if(worst) L.push("Schwächste Situation: " + worst[0] + " – " +
+                     worst[1].fpsMedian + " fps (" + worst[1].anteil + " % der Zeit)");
+    return rep;
+  },
+
+  /* ---------- Anzeige -------------------------------------------- */
+  col(fps){ return fps >= 50 ? "#4caf50" : fps >= 30 ? "#f7941d" : "#e05252"; },
+  low(){
+    const n = this.rn; if(!n) return 0;
+    const a = Array.prototype.slice.call(this.ring, 0, n).sort((x,y)=>x - y);
+    return a[Math.min(n - 1, Math.floor(n*0.99))];
+  },
+  draw(dt, cpu, c, calls, tris, tex, geo){
+    const now = this.last;
+    /* Im Fotomodus ist das ganze HUD aus (CSS-Klasse `photo`) – das Panel
+       hängt aber am <body> und nicht an `#flight`, wird von dieser Regel
+       also nicht erfasst. Es stünde sonst mitten im Bildaufbau. */
+    const el = document.getElementById("perfHud");
+    const zeig = !(typeof Flight !== "undefined" && Flight.photo);
+    if(el) el.style.display = zeig ? "block" : "none";
+    if(!zeig) return;
+    if(now - this._txt > 220){
+      this._txt = now;
+      let sum = 0; for(let i=0;i<this.rn;i++) sum += this.ring[i];
+      const avg = sum/Math.max(1, this.rn), fps = this.rn ? 1000/avg : 0;
+      document.getElementById("perfMain").innerHTML =
+        '<span class="fps" style="color:' + this.col(fps) + '">' + fps.toFixed(0) +
+        ' FPS</span> <span class="dim">ø' + avg.toFixed(1) + ' ms · 1%-Tief ' +
+        this.low().toFixed(0) + ' ms · CPU ' + cpu.toFixed(1) + ' ms</span>';
+      if(this.mode === 2){
+        const rest = Math.max(0, cpu - (c.physik + c.render + c.navball + c.hud +
+                      c.flare + c.predict + c.pip + c.kacheln + c.crew + c.icons));
+        const p = (n, v)=> v >= 0.05 ? n + " " + v.toFixed(1) + "  " : "";
+        document.getElementById("perfDetail").innerHTML =
+          '<span class="dim">' +
+          p("Physik", c.physik) + p("Szene", rest) + p("Render", c.render) +
+          p("HUD", c.hud) + p("Bahn", c.predict) + p("Kacheln", c.kacheln) +
+          p("Ball", c.navball) + p("Flare", c.flare) + p("PiP", c.pip) +
+          p("Icons", c.icons) +
+          '<br>Draw ' + calls + ' · Dreiecke ' + (tris/1000).toFixed(0) + 'k · Tex ' +
+          tex + ' · Geo ' + geo +
+          '<br>' + Settings.q.name + ' · ' + innerWidth + '×' + innerHeight + ' @' +
+          gfxPixelRatio().toFixed(2) + (this.heap() ? ' · Heap ' + this.heap() + ' MB' : '') +
+          '<br>' + this.context() + '</span>';
+      }
+      const rc = document.getElementById("perfRec");
+      if(this.rec){
+        const t = this.recT();
+        rc.textContent = "⏺ REC " + Math.floor(t/60) + ":" +
+          String(Math.floor(t%60)).padStart(2,"0") + " · " + this.rec.n + " Bilder · " +
+          this.rec.spikeN + " Ruckler";
+      }else if(this._flash && now < this._flash.until) rc.textContent = this._flash.txt;
+      else rc.textContent = "";
+    }
+    if(this.mode === 2 && now - this._spark > 90){ this._spark = now; this.drawSpark(); }
+  },
+  /* Verlaufskurve der letzten ~250 Bilder. Ein einzelner Ausreißer ist in
+     Zahlen kaum zu sehen, als Zacke aber sofort. Die Linien liegen bei
+     16,7 ms (60 fps) und 33,3 ms (30 fps) und geben den Maßstab. */
+  drawSpark(){
+    const cv = document.getElementById("perfSpark");
+    if(!cv) return;
+    const x = cv.getContext("2d"), W = cv.width, H = cv.height, top = 50;
+    x.clearRect(0, 0, W, H);
+    const y = ms=>H - Math.min(H, ms/top*H);
+    x.strokeStyle = "rgba(140,160,200,.35)"; x.lineWidth = 1;
+    for(const ms of [16.7, 33.3]){
+      x.beginPath(); x.moveTo(0, y(ms) + .5); x.lineTo(W, y(ms) + .5); x.stroke();
+    }
+    const n = this.sn, len = this.spark.length;
+    x.beginPath();
+    for(let i=0;i<n;i++){
+      const v = this.spark[(this.si - n + i + len*2) % len];
+      const px = i/Math.max(1, n - 1)*W;
+      i ? x.lineTo(px, y(v)) : x.moveTo(px, y(v));
+    }
+    x.strokeStyle = "#7fd1ff"; x.lineWidth = 1.2; x.stroke();
+  },
+  flash(txt){ this._flash = {txt:txt, until:performance.now() + 4500}; },
+
+  /* ---------- Bericht anzeigen / speichern ----------------------- */
+  showModal(rep){
+    document.getElementById("perfSum").innerHTML =
+      rep.zusammenfassung.map(s=>"• " + s).join("<br>");
+    const pad = (s, n)=>(s + "                                  ").slice(0, n);
+    const zeilen = Object.entries(rep.abschnitte)
+      .sort((a,b)=>a[1].fpsMedian - b[1].fpsMedian)
+      .map(([k, v])=> pad(k, 26) + String(v.fpsMedian).padStart(7) +
+        String(v.fps1Prozent).padStart(10) + String(v.cpuMittel).padStart(11) +
+        String(v.drawCalls).padStart(7) + String(v.anteil + " %").padStart(8));
+    const sp = rep.spitzen.slice(0, 8).map(s=>"  " + s.t + " s   " + s.bild + " ms   " +
+        s.wo + (s.aktion ? "   ← " + s.aktion : ""));
+    document.getElementById("perfPre").textContent =
+      pad("SITUATION", 26) + "    FPS   1%-TIEF     CPU-MS   DRAW   ZEIT\n" +
+      zeilen.join("\n") + (sp.length ? "\n\nGRÖSSTE RUCKLER\n" + sp.join("\n") : "");
+    document.getElementById("perfJson").value = JSON.stringify(rep);
+    document.getElementById("perfModal").style.display = "flex";
+  },
+  closeModal(){ document.getElementById("perfModal").style.display = "none"; },
+  reopen(){
+    let rep = this.lastReport;
+    if(!rep){ try{ rep = JSON.parse(localStorage.getItem(this.REP_KEY) || "null"); }catch(e){} }
+    if(rep) this.showModal(rep);
+    else this.flash("Noch kein Bericht – [F4] zeichnet einen auf");
+  },
+  fileName(){
+    const d = new Date(), p = n=>String(n).padStart(2, "0");
+    return "lmg-bericht-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" +
+           p(d.getHours()) + p(d.getMinutes()) + ".json";
+  },
+  download(){
+    const txt = document.getElementById("perfJson").value, name = this.fileName();
+    const go = url=>{ const a = document.createElement("a");
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
+    try{
+      /* Gleiche Regel wie beim Foto: per file:// gehört eine Blob-URL
+         niemandem und der Download scheitert je nach Browser still. */
+      if(location.protocol === "file:")
+        go("data:application/json;charset=utf-8," + encodeURIComponent(txt));
+      else{
+        const u = URL.createObjectURL(new Blob([txt], {type:"application/json"}));
+        go(u); setTimeout(()=>URL.revokeObjectURL(u), 20000);
+      }
+      this.note("✅ Gespeichert als " + name + " (Download-Ordner)");
+    }catch(e){ this.note("⚠️ Download blockiert – bitte den Text unten kopieren."); }
+  },
+  copy(){
+    const ta = document.getElementById("perfJson");
+    ta.select();
+    let ok = false;
+    try{ ok = document.execCommand("copy"); }catch(e){}
+    if(!ok && navigator.clipboard){
+      navigator.clipboard.writeText(ta.value).then(
+        ()=>this.note("✅ Kopiert."),
+        ()=>this.note("⚠️ Kopieren blockiert – Text markieren und Strg+C."));
+      return;
+    }
+    this.note(ok ? "✅ Kopiert." : "⚠️ Kopieren blockiert – Text markieren und Strg+C.");
+  },
+  note(t){
+    const el = document.getElementById("perfSum");
+    if(el) el.innerHTML += '<br><b style="color:var(--orange)">' + t + "</b>";
+  },
+
+  /* ---------- Tasten --------------------------------------------- */
+  init(){
+    let m = 0;
+    try{ m = +(localStorage.getItem(this.MODE_KEY) || 0) || 0; }catch(e){}
+    this.setMode(m);      // auch die 0 anwenden: Panel aus, Messung aus
+    /* ⚠️ F2 und F4 sind die einzigen Funktionstasten, die weder Chrome noch
+       Firefox noch Edge selbst belegen (F1 Hilfe, F3 Suchen, F5 Neu laden,
+       F6 Adressleiste, F7 Caret, F10 Menü, F11 Vollbild, F12 Entwickler-
+       werkzeuge). Auf Notebooks liegen sie oft hinter der Fn-Taste –
+       deshalb gibt es dieselben zwei Schalter auch in den ⚙️ Optionen. */
+    addEventListener("keydown", e=>{
+      if(e.key === "F2"){ e.preventDefault(); this.cycle(); }
+      else if(e.key === "F4"){
+        e.preventDefault();
+        if(e.shiftKey) this.reopen(); else this.toggleRec();
+      }else if(e.key === "Escape" &&
+               document.getElementById("perfModal").style.display === "flex")
+        this.closeModal();
+    });
+  }
+};
+
 VAB.init();
 Flight.init();
+Perf.init();         // 📊 FPS-Anzeige [F2] und Leistungsbericht [F4]
 applyGraphics();     // Auflösung & Schatten nach der gespeicherten Grafikstufe
 (function loop(){
   requestAnimationFrame(loop);
