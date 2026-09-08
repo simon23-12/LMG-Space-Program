@@ -3275,3 +3275,148 @@ Feldnamen im JSON, falls der Bericht englisch sein soll. Die gemessenen Methoden
 in `Perf.patch` müssen auf die HSP-Namen gezogen werden; `wrap` prüft mit
 `typeof obj[name] !== "function"` und überspringt still, was es nicht gibt – ein
 vergessener Name fällt also nur dadurch auf, dass die Phase im Bericht 0 bleibt.
+
+---
+
+## 2026-09-08 – Bildrate auf Schulrechnern: Renderskala-Regler + schnellere Küstensuche
+
+Alles in `index.html`. Grundlage sind drei Messläufe von Simon (Schul-PC auf »Mittel«
+und »Niedrig«, Laptop auf »Niedrig«), nicht ein Bug-Report: »ist schon etwas ruckelig«.
+
+### Befund aus den Messdaten (gilt für HSP unverändert)
+
+| | Schul-PC »Mittel« | Schul-PC »Niedrig« | Laptop »Niedrig« |
+|---|---|---|---|
+| Grafik | Intel UHD 630 | Intel UHD 630 | Intel HD Graphics |
+| Auflösung | 1912×948 (dpr 1) | 1912×948 (dpr 1) | 1536×684 (dpr 1) |
+| fps Median | 29,4 | 30,5 | **38,5** |
+| fps schlechteste 1 % | 8,8 | 8,6 | 16,7 |
+| Skriptzeit je Bild | 8,22 ms | 7,55 ms | 14,89 ms |
+| prozessorgebundene Bilder | 1 % | 5 % | 27 % |
+
+Zwei Schlüsse, beide für HSP relevant:
+
+1. **Die Grafikstufe war auf einem dpr-1-Schirm fast wirkungslos** – »Mittel« gegen
+   »Niedrig« sind vier Prozent, obwohl Schatten aus, Bäume 260→110 und eine
+   Kachelstufe weniger. Grund: `gfxPixelRatio()` deckelt mit
+   `Math.min(devicePixelRatio, q.dpr)`, und bei devicePixelRatio 1 ist das auf jeder
+   Stufe 1. Der teuerste Regler des Spiels war dort gar nicht angeschlossen.
+2. **Es klemmt die Füllrate, nicht der Prozessor.** 7,5–8,2 ms Skript bei 33–34 ms
+   Bildzeit ⇒ rund 25 ms in der Grafikkarte. Der Gegenbeweis steht in derselben
+   Tabelle: Der Laptop hat die schwächere Grafik, den langsameren Browser und die
+   doppelte Skriptzeit – und liegt trotzdem 8 fps vorn, bei 1,05 statt 1,81 Megapixeln.
+
+### 1. Neuer Regler »🔎 Auflösung« (`Settings.res`)
+
+Prozent-Regler 50–100 %, Standard 100, **eigener Regler wie das Kamerawackeln** – nicht
+Teil der Grafikstufe (jeder Rechner der AG hat einen anderen Schirm, und die übrigen
+Stufen-Schrauben soll dabei niemand mit aufgeben müssen).
+
+```js
+// Settings: res:1, in load()/save() mit, dazu
+setRes(v){ this.res = Math.max(0.5, Math.min(1, v)); this.save();
+           applyGraphics(); renderOptions(); },
+
+function gfxPixelRatio(){
+  return Math.min(window.devicePixelRatio || 1, Settings.q.dpr) * (Settings.res || 1);
+}
+```
+
+Dazu ein `<input type="range" min="50" max="100" step="5">` in der Grafik-Karte des
+Optionen-Screens plus eine Notiz, die die tatsächliche Pixelzahl nennt (»1434 × 711
+statt 1912 × 948 – das sind 44 % weniger Arbeit für die Grafikkarte«); »75 %« allein
+sagt niemandem etwas.
+
+**Wirkung gemessen** (Bodenszene an der Küste, 1912×948, Median aus 3×12 Bildern,
+interleaved A/B mit `gl.readPixels`-Sync – `gl.finish()` taugt dafür nicht):
+**100 % → 13,4 ms · 75 % → 8,4 ms (−37 %) · 50 % → 5,0 ms (−63 %)** reine Renderzeit.
+Mittlere Bildhelligkeit in allen drei Fällen identisch 31,0 von 255.
+
+**Kein zusätzliches Resize nötig:** Beide Bildschleifen rufen in jedem Bild
+`setSize(w, h, false)`, das rechnet mit dem gerade gesetzten Pixelverhältnis. Die
+CSS-Größe bleibt bei 100 %, der kleinere Puffer wird hochskaliert. `Bloom.ensure` liest
+`renderer.getPixelRatio()` selbst und zieht mit.
+
+### 2. ⚠️ Pflicht-Beifang: `setViewUniforms` muss die Skala kennen
+
+Der dort gesetzte Wert `2·tan(fov/2)/h` ist der **Winkel, den ein Pixel abdeckt** – die
+Grundlage des Wellen- und Detail-LOD (»Anti-Flimmer-Regeln«). `h` kommt in CSS-Pixeln
+herein; bei halber Renderskala deckt ein Pixel aber den doppelten Winkel ab.
+Ungerechnet blendet das LOD zu wenig aus und holt genau das Specular-Moiré zurück,
+gegen das die Regeln gebaut sind.
+
+```js
+const hp = Math.max(1, h * (Settings.res || 1));   // statt Math.max(1, h)
+P.uPx.value            = 2*Math.tan(cam.fov*Math.PI/360)/hp;
+this.oceanU.uPixel.value = 2*Math.tan(cam.fov*Math.PI/360)/hp;
+```
+
+⚠️ **Bewusst nur die Renderskala, nicht `gfxPixelRatio()`.** Auf einem HiDPI-Schirm
+überschätzt die Formel den Fußabdruck seit jeher (dpr 1,75 ⇒ Faktor 1,75 zu grob), und
+das Meer ist auf diese vorsichtige Seite hin abgestimmt. So bleibt bei res = 1 alles
+bitgleich. Verifiziert: `uPixel` 0,001098 → 0,001464 → 0,002196 bei 100/75/50 %, also
+exakt ∝ 1/Skala.
+
+### 3. Küstentabelle: enges Suchfenster vorschalten (`SHORE_NEAR` = 600)
+
+**Symptom:** »Boden verankern« ist der teuerste Einzel-Ruckler im Spiel – gemessen
+141 und 151 ms (Schul-PC), 172 und 154 ms (Laptop), jeweils zweimal pro Flug im
+Abstieg. Das ist ein Standbild von fünf bis zehn Bildern.
+
+**Ursache:** `buildShoreTable` sucht die Wasserkante für 1024 Zeilen und tastet dafür
+je Zeile ±3 km in 60-m-Schritten ab – 100 Stützstellen, plus je 20 Bisektionsschritte.
+Gemessen 121 (LMG) / 165 (Äquator) / 215 (Polarstation) `landH`-Aufrufe je Zeile, und
+`landH` ist mit 12 Oktaven der teuerste Ausdruck der Datei. Bezahlt wurde das für
+nichts: `guess` ist die Wasserkante der Nachbarzeile (82 m weiter), und weiter als
+`SLEW` = 300 m darf die Küste je Zeile ohnehin nicht wandern. Gemessen springt sie im
+Median 30–48 m und in 100 % der Zeilen aller drei Rampen unter 480 m.
+
+**Fix:** eine vierte, ENGE Stufe vor der Kaskade in `findShore`:
+
+```js
+const SHORE_NEAR = 600;   // neben SHORE_N
+/* [Fensterbreite, Schrittweite, GITTER-Weite] */
+for(const [span, step, grid] of [[SHORE_NEAR, 60, 3000], [3000, 60, 3000],
+                                 [12000, 150, 12000], [E_MAX-E_MIN, 250, E_MAX-E_MIN]]){
+  const a0 = Math.max(E_MIN, guess-grid);            // Nullpunkt des Rasters
+  const lo = Math.max(E_MIN, guess-span-step), hi = Math.min(E_MAX, guess+span+step);
+  let a = a0 + Math.max(0, Math.ceil((lo-a0)/step))*step;
+  const b = Math.min(Math.min(E_MAX, guess+grid), hi);
+  let best = null, prev = H(a,n), pe = a;
+  for(let e=a+step; e<=b; e+=step){ /* unverändert */ }
+  if(best !== null) return best;
+}
+```
+
+⚠️⚠️ **Die dritte Spalte (`grid`) ist der Kern und darf nicht wegfallen.** Die Vorstufe
+rastert nicht ab ihrem eigenen Fensteranfang, sondern auf demselben 60-m-Raster wie die
+Stufe darunter (Nullpunkt `guess − 3000`). Sie prüft damit eine Teilmenge genau der
+Paare, die die weite Stufe auch prüfen würde. Ein eigener Fensteranfang hätte das Raster
+verschoben – und dann wird eine schmale Landzunge zwischen zwei Stützstellen mal
+getroffen und mal verfehlt; aus solchen Wackelkontakten entstehen die Zacken, gegen die
+die »nächstgelegene Nullstelle«-Regel überhaupt gebaut wurde. Die Aufweitung um je einen
+Schritt (`-span-step` / `+span+step`) fängt Übergänge, die näher als SHORE_NEAR liegen,
+aber in einem Paar knapp außerhalb stecken.
+
+**Verifiziert gegen die alte Fassung** (3 Rampen + 6 zufällige Küstenanker): Tabelle
+Scheitel für Scheitel identisch, **maximale Abweichung 0,000 m** in Ufer- und
+Strandlinie. Zeit (Median aus 3 Läufen): LMG **19,5 → 7,6 ms** · Äquator 26,5 → 16,8 ·
+Polar 33,6 → 27,3 · über 8 Anker **223,2 → 158,1 ms**.
+
+⚠️ **600 ist gemessen:** dieselbe Summe mit 1200 → 179,8 ms, mit 2000 → 207,6 ms. Ein
+weiteres Fenster fängt mehr Zeilen ab, kostet aber jede einzelne mehr.
+
+⚠️ **Ehrliche Grenze:** Wo die Küste stark schräg verläuft, hinkt `guess` an der
+SLEW-Grenze hinterher, der Treffer liegt außerhalb des engen Fensters und die weite
+Stufe läuft zusätzlich (ein Anker: 46,7 → 46,0 ms, also nichts gewonnen und nichts
+verloren). Der Ruckler ist damit **kleiner, aber nicht weg** – überschlagen auf dem
+Schul-PC 141 → rund 100 ms. Wer ihn ganz loswerden will, muss an den 1024 Zeilen
+ansetzen (Auflösung an die Flughöhe koppeln) oder den Bau über mehrere Bilder verteilen
+und die alte Tabelle so lange stehen lassen; beides ist ein echter Umbau.
+
+### Regression geprüft
+
+Alle 15 Tutorial-Stacks bauen fehlerfrei (`vesselFrom` + `capError`), Aufstieg mit
+Gravity Turn ohne Ausnahmen, `reanchorGround` an allen drei Rampen liefert weiterhin
+`mode:"coast"`, Renderskala überlebt einen Neustart (`lmgSettings`), Optionen-Screen
+ohne Fehler.

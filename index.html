@@ -282,6 +282,13 @@ input[type=file]{display:none;}
       Die Einstellung gehört zu <b>diesem Rechner</b> und wandert nicht mit dem Spielstand mit.</div>
     <div class="opt-choice" id="optGfx"></div>
     <div class="opt-note" id="optGfxNote"></div>
+    <label class="opt-slider">
+      <span class="lab">🔎 Auflösung</span>
+      <input type="range" min="50" max="100" step="5" id="optRes"
+             oninput="Settings.setRes(this.value/100)">
+      <span class="val" id="optResVal"></span>
+    </label>
+    <div class="opt-note" id="optResNote"></div>
   </div>
   <div class="opt-card">
     <h3>🔊 Lautstärke</h3>
@@ -733,7 +740,27 @@ const Settings = {
      wer es nicht verträgt, muss es abschalten können, ohne dafür die
      Bildqualität zu opfern. Gleiche Überlegung wie beim entschärften
      Schweißlicht in der Halle. 0 = komplett aus. */
-  gfx:"mid", music:0.45, sfx:0.7, shake:1,
+  /* ⚠⚠ `res` (Renderskala 0,5–1,0) ist ebenfalls ein EIGENER Regler und
+     bewusst nicht Teil der Grafikstufe – weil die Stufe ihn auf genau den
+     Rechnern nicht erreicht, die ihn brauchen. Messung Schul-PC (Intel UHD
+     630, 1912×948 bei devicePixelRatio 1, September 2026): »Mittel« 29,4 fps
+     gegen »Niedrig« 30,5 fps – vier Prozent für Schatten aus, Bäume 260→110
+     und eine Kachelstufe weniger. Grund steht in `gfxPixelRatio`: dort
+     deckelt `Math.min(devicePixelRatio, q.dpr)`, und auf einem dpr-1-Schirm
+     ist das Ergebnis auf JEDER Stufe 1. Der teuerste Regler des Spiels war
+     dort also gar nicht angeschlossen.
+     Dass wirklich die Füllrate klemmt und nicht der Prozessor, zeigt derselbe
+     Testlauf auf dem Laptop: SCHWÄCHERE Grafik (Intel HD Graphics), langsamerer
+     Browser und die DOPPELTE Skriptzeit (14,9 statt 7,5 ms je Bild) – und
+     trotzdem 38,5 statt 30,5 fps, bei gleicher Grafikstufe. Einziger
+     nennenswerter Unterschied: 1536×684 = 1,05 Megapixel gegen 1,81. Auch die
+     Zeitanteile sagen es: 7,5–8,2 ms Skript bei 33–34 ms Bildzeit, also rund
+     25 ms in der Grafikkarte.
+     Deshalb ein Prozent-Regler statt einer weiteren Stufe: Bildschärfe ist
+     stufenlos, jeder Rechner der AG hat einen anderen Bildschirm, und die
+     übrigen Stufen-Schrauben (Schatten, Bäume, Kacheln) soll dabei niemand
+     mit aufgeben müssen. Standard 100 % – wer ihn nie anfässt, merkt nichts. */
+  gfx:"mid", music:0.45, sfx:0.7, shake:1, res:1,
   get q(){ return GFX_PRESETS[this.gfx] || GFX_PRESETS.mid; },
   load(){
     try{
@@ -742,15 +769,30 @@ const Settings = {
       if(typeof s.music === "number") this.music = Math.max(0, Math.min(1, s.music));
       if(typeof s.sfx   === "number") this.sfx   = Math.max(0, Math.min(1, s.sfx));
       if(typeof s.shake === "number") this.shake = Math.max(0, Math.min(1, s.shake));
+      if(typeof s.res   === "number") this.res   = Math.max(0.5, Math.min(1, s.res));
     }catch(e){}
   },
   save(){
     localStorage.setItem("lmgSettings",
-      JSON.stringify({gfx:this.gfx, music:this.music, sfx:this.sfx, shake:this.shake}));
+      JSON.stringify({gfx:this.gfx, music:this.music, sfx:this.sfx, shake:this.shake,
+                      res:this.res}));
   },
   setGfx(id){
     if(!GFX_PRESETS[id]) return;
     this.gfx = id; this.save();
+    applyGraphics();
+    renderOptions();
+  },
+  /* ⚠ Untergrenze 50 %: Darunter wird die Schrift des HUD unlesbar – das
+     ist DOM und skaliert nicht mit, aber Navball-Beschriftung, Kartenmarker
+     und die Zahlen im Windkanal werden mit dem Bild hochskaliert. */
+  setRes(v){
+    this.res = Math.max(0.5, Math.min(1, v)); this.save();
+    /* Der Zeichenpuffer folgt von selbst: Beide Bildschleifen rufen in JEDEM
+       Bild `setSize(w, h, false)`, und das rechnet mit dem gerade gesetzten
+       Pixelverhältnis. Die CSS-Größe bleibt bei 100 % (s. `#flight3d canvas`),
+       der kleinere Puffer wird also vom Browser hochskaliert – genau das ist
+       der Zweck. */
     applyGraphics();
     renderOptions();
   },
@@ -872,9 +914,40 @@ function renderOptions(){
   const q = Settings.q, dpr = window.devicePixelRatio || 1;
   document.getElementById("optGfxNote").innerHTML =
     q.info + "<br>Schatten: <b>" + (q.shadow ? "an" : "aus") +
-    "</b> · Bildschärfe: <b>" + (gfxPixelRatio()/dpr*100).toFixed(0) + "%</b>" +
+    /* ⚠ Hier NUR der Stufen-Deckel, ohne `Settings.res` – die Renderskala hat
+       ihren eigenen Regler direkt darunter, doppelt genannt liest sich das wie
+       zwei verschiedene Zahlen für dieselbe Sache. Auf einem Schirm mit
+       devicePixelRatio 1 steht hier ohnehin auf jeder Stufe 100 %; das ist
+       kein Anzeigefehler, sondern genau der Befund, der den Regler nötig
+       gemacht hat. */
+    "</b> · Bildschärfe: <b>" + (Math.min(dpr, q.dpr)/dpr*100).toFixed(0) + "%</b>" +
     " · Bäume: <b>" + q.trees + "</b>";
   renderPerfOptions();
+  /* Renderskala: Prozent UND die Zahl, um die es geht – die tatsächliche
+     Pixelmenge des Bildes. »75 %« sagt niemandem etwas, »1434 × 711 statt
+     1912 × 948« schon. */
+  const rs = document.getElementById("optRes");
+  if(rs) rs.value = Math.round(Settings.res*100);
+  const rv = document.getElementById("optResVal");
+  if(rv) rv.textContent = Math.round(Settings.res*100) + "%";
+  const rn = document.getElementById("optResNote");
+  if(rn){
+    const host = document.getElementById("flight3d");
+    const w = (host && host.clientWidth)  || window.innerWidth;
+    const h = (host && host.clientHeight) || window.innerHeight;
+    const pr = gfxPixelRatio(), full = Math.min(window.devicePixelRatio || 1, q.dpr);
+    rn.innerHTML =
+      "Wie viele Bildpunkte wirklich gerechnet werden – <b>die teuerste Schraube "+
+      "überhaupt</b>, denn jeder Punkt kostet Meer, Himmel und Gelände einzeln. " +
+      "Das Bild wird dabei nicht kleiner, nur etwas weicher. " +
+      "Aktuell: <b>" + Math.round(w*pr) + " × " + Math.round(h*pr) + "</b> Punkte" +
+      (Settings.res < 1 ? " statt " + Math.round(w*full) + " × " + Math.round(h*full) +
+                          " – das sind <b>" +
+                          Math.round((1 - (pr*pr)/(full*full))*100) + " % weniger Arbeit</b> " +
+                          "für die Grafikkarte." : ".") +
+      "<br>Ruckelt es trotz Stufe »Niedrig«, ist <b>hier</b> der Hebel: 75 % reichen " +
+      "auf einem Schulrechner meist für ein flüssiges Bild.";
+  }
   for(const [key, sl, val] of [["music","optMusic","optMusicVal"], ["sfx","optSfx","optSfxVal"],
                                ["shake","optShake","optShakeVal"]]){
     const s = document.getElementById(sl);
@@ -916,8 +989,15 @@ function renderPerfOptions(){
    dann hochskaliert wird – das ist der "irgendwie matschig"-Eindruck.
    Gedeckelt durch die Grafikstufe, weil genau das auch die teuerste
    Einzelschraube ist: doppelte dpr = vierfache Pixelmenge. */
+/* ⚠⚠ …und der Deckel ist NICHT der ganze Regler: Auf einem Schirm mit
+   devicePixelRatio 1 – jeder normale Schul-Bildschirm – liefert das Minimum
+   auf allen drei Stufen glatt 1, die Stufe kann die Pixelmenge dort also gar
+   nicht senken. Genau deshalb steht daneben die frei einstellbare Renderskala
+   `Settings.res` (Begründung samt Messwerten dort). Sie MULTIPLIZIERT, damit
+   ein HiDPI-Schirm weiterhin erst auf seinen Stufen-Deckel fällt und dann
+   erst auf die Skala. */
 function gfxPixelRatio(){
-  return Math.min(window.devicePixelRatio || 1, Settings.q.dpr);
+  return Math.min(window.devicePixelRatio || 1, Settings.q.dpr) * (Settings.res || 1);
 }
 function applyGraphics(){
   const pr = gfxPixelRatio(), sm = Settings.q.shadow;
@@ -9734,6 +9814,15 @@ const SEA_R = "41000.0";              // Radius = Uferlinie im Mittel bei 1500 m
    Diese Parametrisierung ist EXAKT (jeder Ost-Wert < 42500 ist darstellbar)
    und lässt Geometrie (`wobbleRim`) und Shader (`dShore`) unverändert. */
 const SHORE_N   = 1024;      // Stützstellen über ±SHORE_HALF (≈ 82 m Raster)
+/* Wie weit die Küstensuche zuerst NUR um die Nachbarzeile herum tastet, bevor
+   sie das weite ±3-km-Fenster aufmacht (Begründung in `buildShoreTable`).
+   ⚠ 600 m = das Doppelte der SLEW-Grenze, und der Wert ist GEMESSEN, nicht
+   geschätzt: Summe der Bauzeiten über 8 Küstenanker (3 Rampen + 5 zufällige,
+   Median aus 3 Läufen) – ohne Vorstufe 223,2 ms · **600 → 158,1 ms** ·
+   1200 → 179,8 · 2000 → 207,6. Ein weiteres Fenster fängt zwar mehr Zeilen
+   ab, kostet aber jede einzelne Zeile mehr, und der Tausch lohnt sich nicht.
+   Alle drei Varianten liefern Scheitel für Scheitel dieselbe Küste. */
+const SHORE_NEAR = 600;
 const SHORE_HALF = 42000;    // muss den Rand der Meeres-Scheibe abdecken
 /* ⚠️⚠️ Wertebereich, in dem `wob` in die 16-Bit-Textur passt (±SHORE_ENC).
    Hier standen fest verdrahtete 20 000 – und der Encoder KLEMMT, was nicht
@@ -9790,8 +9879,56 @@ function buildShoreTable(key, up, east, north){
       for(let k=0;k<20;k++){ const m=(a+b)/2; if(H(m,n) > 0) a=m; else b=m; }
       return (a+b)/2;
     };
-    for(const [span, step] of [[3000, 60], [12000, 150], [E_MAX-E_MIN, 250]]){
-      const a = Math.max(E_MIN, guess-span), b = Math.min(E_MAX, guess+span);
+    /* [Fensterbreite, Schrittweite, GITTER-Weite].
+       ⚠⚠ Die erste Stufe ist ein reiner TEMPO-Vorlauf und ändert am Ergebnis
+       nichts (s. u.). Sie gibt es, weil das Verankern der teuerste Ruckler im
+       ganzen Spiel war: gemessen auf dem Schul-PC 141 und 151 ms, auf dem
+       Laptop 172 und 154 ms – also ein Standbild von fünf bis zehn Bildern,
+       mehrfach pro Aufstieg. Der Löwenanteil steckt hier: 1024 Zeilen mal
+       gemessene 121 (LMG), 165 (Äquator) und 215 (Polarstation)
+       `landH`-Aufrufe, und `landH` ist mit 12 Oktaven der teuerste Ausdruck
+       der Datei.
+       Bezahlt wurde das für nichts: `guess` ist die Wasserkante der
+       NACHBARZEILE, 82 m weiter, und weiter als `SLEW` = 300 m darf die Küste
+       je Zeile ohnehin nicht wandern. Gemessen springt sie im Median 30–48 m,
+       und in 100 % der Zeilen aller drei Rampen unter 480 m – abgetastet wurde
+       trotzdem jedes Mal ±3 km, also 100 Stützstellen für einen Treffer, der
+       fast immer unter den ersten 20 liegt.
+       ⚠⚠ Das GITTER (dritte Spalte) ist der Grund, warum das Ergebnis exakt
+       gleich bleibt: Die Vorstufe rastert NICHT ab ihrem eigenen Fensteranfang,
+       sondern auf demselben 60-m-Raster wie die Stufe darunter (Nullpunkt
+       `guess − 3000`). Sie prüft damit eine TEILMENGE genau der Paare, die die
+       weite Stufe auch prüfen würde, und `refine` liefert darauf denselben
+       Wert. Ein eigener Fensteranfang hätte das Raster verschoben, und dann
+       kann eine schmale Landzunge zwischen zwei Stützstellen mal getroffen und
+       mal verfehlt werden – aus genau solchen Wackelkontakten entstehen die
+       Zacken, gegen die die »nächstgelegene Nullstelle«-Regel gebaut ist.
+       ⚠ Das Fenster wird beim Rastern um je einen Schritt aufgeweitet: Ein
+       Übergang, der NÄHER als SHORE_NEAR liegt, kann in einem Paar stecken,
+       das knapp außerhalb beginnt. Ohne die Aufweitung gäbe es einen Streifen
+       von einer Schrittweite, in dem die Vorstufe einen ferneren Übergang
+       nimmt als die weite Stufe.
+       Nachgemessen gegen die alte Fassung (3 Rampen + 6 zufällige Küstenanker):
+       Tabelle Scheitel für Scheitel identisch, maximale Abweichung **0,000 m**
+       in Ufer- UND Strandlinie. Zeitgewinn (Median aus 3 Läufen, ohne
+       Zähl-Wrapper): LMG **19,5 → 7,6 ms** · Äquator 26,5 → 16,8 · Polar
+       33,6 → 27,3 · über alle 8 Anker 223,2 → 158,1 ms.
+       ⚠ Die Vorstufe hilft NICHT überall gleich: Wo die Küste stark schräg
+       verläuft, hinkt `guess` an der SLEW-Grenze dauernd hinterher, der
+       Treffer liegt außerhalb von SHORE_NEAR und die weite Stufe läuft
+       zusätzlich (ein Anker gemessen: 46,7 → 46,0 ms, also nichts gewonnen und
+       nichts verloren). Das ist der Preis dafür, dass die Auswahlregel
+       »nächstgelegene Nullstelle« unangetastet bleibt – ohne volle Suche lässt
+       sich ein Treffer jenseits des engen Fensters nicht als der nächste
+       BESTÄTIGEN. Wer hier weiter optimieren will, setzt bei den 1024 Zeilen
+       an, nicht bei der Suche. */
+    for(const [span, step, grid] of [[SHORE_NEAR, 60, 3000], [3000, 60, 3000],
+                                     [12000, 150, 12000],
+                                     [E_MAX-E_MIN, 250, E_MAX-E_MIN]]){
+      const a0 = Math.max(E_MIN, guess-grid);          // Nullpunkt des Rasters
+      const lo = Math.max(E_MIN, guess-span-step), hi = Math.min(E_MAX, guess+span+step);
+      let a = a0 + Math.max(0, Math.ceil((lo-a0)/step))*step;
+      const b = Math.min(Math.min(E_MAX, guess+grid), hi);
       let best = null, prev = H(a,n), pe = a;
       for(let e=a+step; e<=b; e+=step){
         const h = H(e,n);
@@ -22317,6 +22454,19 @@ const Flight = {
     if(!this._padQInv) return;
     cam.updateMatrixWorld();
     const qi = this._padQInv;
+    /* ⚠⚠ `h` kommt in CSS-Pixeln herein, gerechnet wird aber in den Puffer,
+       und mit `Settings.res` sind das seit September 2026 nicht mehr
+       zwangsläufig gleich viele. Der Wert unten ist der WINKEL, den ein Pixel
+       abdeckt – die Grundlage des Wellen- und Detail-LOD (s. »Die drei
+       Anti-Flimmer-Regeln«). Bei halber Renderskala deckt ein Pixel den
+       doppelten Winkel ab; ungerechnet würde das LOD zu wenig ausblenden und
+       genau das Specular-Moiré zurückholen, gegen das die Regeln gebaut sind.
+       ⚠ BEWUSST nur die Renderskala, nicht `gfxPixelRatio()`: Auf einem
+       HiDPI-Schirm überschätzt die Formel den Fußabdruck seit jeher (dpr 1,75
+       ⇒ Faktor 1,75 zu grob), und das Meer ist dort auf genau diese leicht
+       vorsichtige Seite hin abgestimmt. Bei res = 1 bleibt der Wert damit
+       bitgleich zu vorher. */
+    const hp = Math.max(1, h * (Settings.res || 1));
     /* Planetenkugel & Lufthülle: Kameraposition im OBJEKTRAUM von Leibniz.
        world.position = −Schiffsposition, das Mesh sitzt bei lp – die Differenz
        ist der Schiffsvektor relativ zum Planeten (~1e6 m) und damit für float32
@@ -22327,7 +22477,7 @@ const Flight = {
       const P = this.leibnizMesh.material.userData.pU;
       P.uCam.value.copy(co);
       // Meter je Bildschirmpixel je Meter Abstand – Basis fürs Kanten-AA
-      P.uPx.value = 2*Math.tan(cam.fov*Math.PI/360)/Math.max(1, h);
+      P.uPx.value = 2*Math.tan(cam.fov*Math.PI/360)/hp;
       // Wolkenschale: gleicher Ursprung, aber sie DREHT sich – die Kamera muss
       // also in ihren gedrehten Objektraum, sonst wandert das Detail-LOD.
       const C = this.cloudShell.material.userData.pU;
@@ -22348,7 +22498,7 @@ const Flight = {
     }
     if(this.groundGroup.visible){
       // Winkelgröße eines Pixels – Basis des Wellen-LOD
-      this.oceanU.uPixel.value = 2*Math.tan(cam.fov*Math.PI/360)/Math.max(1, h);
+      this.oceanU.uPixel.value = 2*Math.tan(cam.fov*Math.PI/360)/hp;
       // Kamera: Welt → Bodengruppe (Ost, hoch, Süd) → Mesh-Objektraum
       const eye = cam.position.clone()
         .sub(this.world.position).sub(this.groundGroup.position).applyQuaternion(qi);

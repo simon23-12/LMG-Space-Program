@@ -35,6 +35,44 @@ Screen `#options` (Hauptmenü »⚙️ Optionen«, im VAB **und im FLUG** der �
 von `renderOptions()`. Vier Regler: **Grafik** (niedrig/mittel/hoch), **Musik**, **Geräusche**,
 **📳 Kamera-Wackeln** – dazu die Karte **⌨️ Tastenbelegung** (`KEYMAP` → `renderKeymap()`).
 
+### ⚠️⚠️ 🔎 Renderskala (`Settings.res`, September 2026) – der Regler, der wirklich zieht
+Ein EIGENER Prozent-Regler (50–100 %, Standard 100) direkt unter der Stufenwahl, kein Teil
+der Grafikstufe. Er multipliziert in `gfxPixelRatio()` auf den Stufen-Deckel und bestimmt
+damit die Zahl der gerechneten Bildpunkte; die CSS-Größe bleibt bei 100 %, der kleinere
+Puffer wird vom Browser hochskaliert.
+- ⚠️⚠️ **Anlass: Die Grafikstufe war auf Schulrechnern praktisch wirkungslos.** Gemessen auf
+  dem Schul-PC (Intel UHD 630, 1912×948 bei devicePixelRatio 1, 8.9.2026):
+  **»Mittel« 29,4 fps gegen »Niedrig« 30,5 fps** – vier Prozent für Schatten aus, Bäume
+  260→110 und eine Kachelstufe weniger. Grund: `gfxPixelRatio()` deckelt mit
+  `Math.min(devicePixelRatio, q.dpr)`, und auf einem dpr-1-Schirm ist das auf JEDER Stufe 1.
+  Der teuerste Regler des Spiels war dort gar nicht angeschlossen.
+- ⚠️⚠️ **Dass die FÜLLRATE klemmt und nicht der Prozessor, ist doppelt belegt.** (a) Zeitanteile:
+  7,5–8,2 ms Skript bei 33–34 ms Bildzeit, `cpuAnteil` 2–5 % ⇒ rund 25 ms in der Grafikkarte.
+  (b) Der Laptop im selben Testlauf: SCHWÄCHERE Grafik (Intel HD Graphics), Firefox statt
+  Edge und die DOPPELTE Skriptzeit (14,9 statt 7,5 ms) – und trotzdem **38,5 statt 30,5 fps**
+  bei gleicher Grafikstufe. Einziger nennenswerter Unterschied: 1536×684 = 1,05 Megapixel
+  gegen 1,81.
+- **Wirkung gemessen** (Bodenszene an der Küste, 1912×948, Median aus 3×12 Bildern,
+  interleaved A/B mit `gl.readPixels`-Sync): **100 % → 13,4 ms · 75 % → 8,4 ms (−37 %) ·
+  50 % → 5,0 ms (−63 %)** reine Renderzeit. Mittlere Bildhelligkeit in allen drei Fällen
+  identisch 31,0 von 255 (gleiche Szene, kein Fehler).
+- ⚠️⚠️ **`setViewUniforms` MUSS die Skala kennen** (`hp = h · Settings.res`): Der dort
+  gesetzte Wert ist der WINKEL, den ein Pixel abdeckt – die Grundlage des Wellen- und
+  Detail-LOD (s. »Die drei Anti-Flimmer-Regeln«). Bei halber Skala deckt ein Pixel den
+  doppelten Winkel ab; ungerechnet blendete das LOD zu wenig aus und holte genau das
+  Specular-Moiré zurück, gegen das die Regeln gebaut sind. Verifiziert: `uPixel` 0,001098 →
+  0,001464 → 0,002196 bei 100/75/50 %, also exakt ∝ 1/Skala.
+  ⚠️ BEWUSST nur die Renderskala, **nicht** `gfxPixelRatio()`: Auf einem HiDPI-Schirm
+  überschätzt die Formel den Fußabdruck seit jeher (dpr 1,75 ⇒ Faktor 1,75 zu grob), und das
+  Meer ist auf genau diese vorsichtige Seite hin abgestimmt. Bei res = 1 bleibt alles bitgleich.
+- ⚠️ Untergrenze 50 %: Darunter wird mitskalierte Schrift (Navball, Kartenmarker, Windkanal)
+  unlesbar. Das HUD selbst ist DOM und skaliert nicht mit.
+- ⚠️ Der Zeichenpuffer folgt von selbst – beide Bildschleifen rufen in JEDEM Bild
+  `setSize(w, h, false)`. Es braucht KEIN zusätzliches Resize. `Bloom.ensure` liest
+  `renderer.getPixelRatio()` selbst und zieht ebenfalls mit.
+- ⚠️ Die Zeile »Bildschärfe« in der Stufen-Notiz zeigt nur den **Stufen-Deckel** ohne `res` –
+  zweimal dieselbe Sache mit verschiedenen Zahlen liest sich wie ein Fehler.
+
 ### Regler der Kachelkugel (`chunkD` / `chunkK` / `chunkMs`)
 Reine FEINHEITS-Regler: Die Kachelkugel (s. eigener Abschnitt) ersetzt auf JEDER
 Stufe die alte Geländescheibe, nur der Scheitelabstand unter dem Schiff und die Zahl
@@ -1433,6 +1471,43 @@ Plattform 8×8 und Crawlerway 30×3), `makeScorchTex` (Brandfleck), `makePadWall
 - **Küstenlinie aus dem Terrain:** `buildShoreTable(key, up, east, north)` tastet für 1024 Nord-Stützstellen (±42 km, ~82 m Raster) die Nullstelle von `landH` ostwärts ab (Klammer ±26 km) → `SHORE.wob/beach` (+ 16-Bit-DataTexture `SHORE.tex` für den Shader). Gecacht pro `key`. Verifiziert: `landH` an der Wasserkante ≈ 1e-5, Geometrie vs. Shader < 2 mm.
   - ⚠️ Gespeichert wird der **radiale Versatz zur Meeres-Scheibe** (`wob(n) = |SEA_C − Ufer| − SEA_R`), nicht die Ost-Koordinate. Diese Parametrisierung ist exakt (jedes Ost < 42500 darstellbar) und lässt `wobbleRim` und `dShore` unverändert. **Jede Scheibe hat ihren EIGENEN Mittelpunkt** – Meer (42500, r 41000), Strand (41000, r 40000); mit dem falschen stimmt die Kante nur bei Nord = 0.
   - ⚠️ Die Nullstellensuche muss den Übergang nehmen, der der **Nachbarzeile am nächsten** liegt (erst fein rastern, alle sammeln, dann den nächstgelegenen). Eine simple Bisektion über ein Fenster mit mehreren Nullstellen springt zwischen ihnen → dünne Zacken in der Küste.
+  - ⚠️⚠️ **Vorgeschaltetes enges Suchfenster `SHORE_NEAR` = 600 m (September 2026) – das
+    Verankern war der teuerste Ruckler im Spiel.** Gemessen auf dem Schul-PC 141 und 151 ms,
+    auf dem Laptop 172 und 154 ms, also ein Standbild von fünf bis zehn Bildern, zweimal je
+    Flug (jeweils im Abstieg). Der Löwenanteil steckte hier: 1024 Zeilen mal gemessene **121
+    (LMG) / 165 (Äquator) / 215 (Polarstation)** `landH`-Aufrufe, und `landH` ist mit 12
+    Oktaven der teuerste Ausdruck der Datei. Bezahlt wurde das für nichts – `guess` ist die
+    Wasserkante der NACHBARZEILE (82 m weiter), und weiter als `SLEW` = 300 m darf die Küste
+    je Zeile ohnehin nicht wandern: gemessen springt sie im Median **30–48 m** und in 100 %
+    der Zeilen aller drei Rampen unter 480 m. Abgetastet wurde trotzdem jedes Mal ±3 km, also
+    100 Stützstellen für einen Treffer, der fast immer unter den ersten 20 liegt.
+    - ⚠️⚠️ **Das GITTER ist der Grund, warum das Ergebnis exakt gleich bleibt:** Die Vorstufe
+      rastert NICHT ab ihrem eigenen Fensteranfang, sondern auf demselben 60-m-Raster wie die
+      Stufe darunter (Nullpunkt `guess − 3000`), prüft also eine TEILMENGE genau der Paare,
+      die die weite Stufe auch prüfen würde, und `refine` liefert darauf denselben Wert. Ein
+      eigener Fensteranfang hätte das Raster verschoben – und dann wird eine schmale
+      Landzunge zwischen zwei Stützstellen mal getroffen und mal verfehlt; aus solchen
+      Wackelkontakten entstehen genau die Zacken, gegen die die »nächstgelegene
+      Nullstelle«-Regel gebaut ist. Zusätzlich wird das Fenster beim Rastern um je einen
+      Schritt aufgeweitet (ein Übergang NÄHER als SHORE_NEAR kann in einem Paar stecken, das
+      knapp außerhalb beginnt).
+    - **Verifiziert gegen die alte Fassung** (3 Rampen + 6 zufällige Küstenanker): Tabelle
+      Scheitel für Scheitel identisch, **maximale Abweichung 0,000 m** in Ufer- UND
+      Strandlinie. Zeit (Median aus 3 Läufen): LMG **19,5 → 7,6 ms** · Äquator 26,5 → 16,8 ·
+      Polar 33,6 → 27,3 · über 8 Anker **223,2 → 158,1 ms**.
+    - ⚠️⚠️ **600 m ist gemessen, nicht geschätzt** – dieselbe Summe mit 1200 → 179,8 ms, mit
+      2000 → 207,6 ms. Ein weiteres Fenster fängt mehr Zeilen ab, kostet aber jede einzelne
+      mehr; der Tausch lohnt sich nicht.
+    - ⚠️ **Die Vorstufe hilft nicht überall gleich.** Wo die Küste stark schräg verläuft,
+      hinkt `guess` an der SLEW-Grenze dauernd hinterher, der Treffer liegt außerhalb des
+      engen Fensters und die weite Stufe läuft zusätzlich (ein Anker gemessen: 46,7 → 46,0 ms
+      – nichts gewonnen, nichts verloren). Das ist der Preis dafür, dass die Auswahlregel
+      unangetastet bleibt: Ohne volle Suche lässt sich ein Treffer jenseits des engen
+      Fensters nicht als der NÄCHSTE bestätigen. Der Ruckler ist damit **kleiner, aber nicht
+      weg** (Schul-PC überschlagen 141 → rund 100 ms) – wer weiter will, muss an den 1024
+      Zeilen ansetzen (Auflösung an die Flughöhe koppeln) oder den Bau über mehrere Bilder
+      verteilen und die alte Tabelle so lange stehen lassen. Beides ist ein echter Umbau.
+
   - ⚠️ **Änderungsrate auf 300 m/Zeile begrenzt** (`SLEW`): weit draußen dreht die echte Küste nach OSTEN und ist dann keine Funktion von Nord mehr – ohne Bremse knickt die Tabelle rechtwinklig weg. Nahe der Rampe greift sie nie.
   - `shoreDist(east,north)` ist die JS-Kopie von `dShore` im Shader (Brandung, Flachwasser, Abtauchen unter den Strand) und entscheidet auch über »gewassert« UND über die Droneship-Position (die schiebt sich ostwärts, bis sie wirklich auf See liegt – »6 km Ost« ist bei Buchten nicht mehr automatisch Wasser).
   - `SHORE_GLSL` dekodiert die Textur mit **handgeschriebener linearer Interpolation** (NearestFilter, 16 Bit aus R/G). Bewusst keine Float-Textur: die braucht Extensions, die auf Schulrechnern fehlen können.
