@@ -33,7 +33,8 @@ LMG-Branding (orange `--orange` / blau `--blue`).
 ## Optionen & Grafikstufen (`Settings` / `GFX_PRESETS` / `applyGraphics`)
 Screen `#options` (Hauptmenü »⚙️ Optionen«, im VAB **und im FLUG** der ⚙️-Knopf), gerendert
 von `renderOptions()`. Vier Regler: **Grafik** (niedrig/mittel/hoch), **Musik**, **Geräusche**,
-**📳 Kamera-Wackeln** – dazu die Karte **⌨️ Tastenbelegung** (`KEYMAP` → `renderKeymap()`).
+**📳 Kamera-Wackeln** – dazu die Karten **⛶ Vollbild** (`Fullscreen`) und
+**⌨️ Tastenbelegung** (`KEYMAP` → `renderKeymap()`).
 
 ### ⚠️⚠️ 🔎 Renderskala (`Settings.res`, September 2026) – der Regler, der wirklich zieht
 Ein EIGENER Prozent-Regler (50–100 %, Standard 100) direkt unter der Stufenwahl, kein Teil
@@ -72,6 +73,55 @@ Puffer wird vom Browser hochskaliert.
   `renderer.getPixelRatio()` selbst und zieht ebenfalls mit.
 - ⚠️ Die Zeile »Bildschärfe« in der Stufen-Notiz zeigt nur den **Stufen-Deckel** ohne `res` –
   zweimal dieselbe Sache mit verschiedenen Zahlen liest sich wie ein Fehler.
+
+### ⛶ Vollbild (`Fullscreen`, [F11], September 2026)
+Drei Wege auf denselben Schalter: Knopf **oben links im Hauptmenü** (`fullBtn` – oben
+rechts sitzt schon die Musik), eigene Karte in den ⚙️ Optionen (`optFullBtn`, damit auch
+**mitten im Flug** erreichbar) und die Taste **[F11]**.
+- ⚠️⚠️ **Vollbild geht auf `document.documentElement`, NICHT auf `#flight3d`.** HUD,
+  Navball, Booster-PiP und der Lens-Flare-Canvas sind eigene DOM-Elemente NEBEN dem
+  3D-Canvas – mit dem Canvas allein wäre der halbe Bildschirm schwarz und alle Anzeigen
+  weg. Erwünschter Nebeneffekt: Es wirkt auf JEDEM Bildschirm gleich (Menü, Halle, Flug,
+  Karte, Admin-Cam, Windkanal).
+- ⚠️⚠️ **Bewusst NICHT in `lmgSettings`.** Ein Browser lässt Vollbild ausschließlich aus
+  einer echten Nutzergeste heraus zu; ein gespeichertes »war letztes Mal an« ließe sich
+  beim Laden gar nicht wiederherstellen – der Aufruf würde still abgelehnt und der Knopf
+  behauptete einen Zustand, den es nicht gibt.
+- ⚠️⚠️ **[F11] wird ABGEFANGEN** (`preventDefault`), das Spiel schaltet selbst. Grund ist
+  der ZUSTAND, nicht die Optik: Das Browser-eigene Vollbild aus [F11] setzt
+  `document.fullscreenElement` nicht und meldet kein `fullscreenchange` – der Knopf zeigte
+  danach »⛶ Vollbild«, obwohl längst eines läuft. ⚠️ Unterdrücken lässt sich [F11] nicht
+  überall; das ist der freundliche Fehlerfall (dann macht der Browser das Vollbild, nur
+  die Beschriftung hinkt). Der `Perf`-Kommentar über den Funktionstasten führt F11
+  deshalb nicht mehr als browsereigen – F2/F4 bleiben unberührt.
+- ⚠️⚠️ **`justLeft()` (350 ms) schützt [Esc].** Mit [Esc] verlässt der Browser das
+  Vollbild selbst, und dieselbe Taste kommt **je nach Browser zusätzlich im Spiel an**
+  (Firefox liefert sie aus, Chrome schluckt sie). Ohne Sperre pausiert also auf dem einen
+  Rechner das Spiel, wenn man nur das Vollbild beenden wollte, und auf dem anderen nicht.
+  Zwei Stellen im keydown-Handler von `Flight.init` tragen deshalb
+  `&& !Fullscreen.justLeft()`: der Pause-Zweig und der Fotomodus-Zweig.
+- ⚠️ **`requestFullscreen()` liefert ein Promise, das ablehnen KANN** (fehlende
+  Nutzergeste, `<iframe>` ohne `allowfullscreen`, gesperrt in den Browsereinstellungen).
+  Ohne `catch` bliebe davon nur ein roter Konsolenfehler, den in der AG niemand sieht –
+  `fail()` schreibt die Meldung in die Optionen-Karte und, bei aktivem Flug-Bildschirm,
+  zusätzlich per `Flight.showMsg` auf den Schirm.
+- ⚠️ **Safari braucht die Prefixe** (`webkitRequestFullscreen`/`webkitExitFullscreen`/
+  `webkitfullscreenchange`). Fehlt alles, sperrt `sync()` die Knöpfe (`disabled`) und sagt
+  im Klartext, dass dieser Browser kein Vollbild kann – besser als ein Knopf ohne Wirkung.
+- ⚠️ Die Beschriftung zieht **nur `fullscreenchange`** nach, nie der Klick-Handler: Nur so
+  stimmt sie auch beim Aussteigen per [Esc] oder über den Browser-Hinweis.
+  `renderOptions()` ruft `Fullscreen.sync()` zusätzlich am Anfang.
+- ⚠️ **KEIN Knopf in `#vabTop`** – die Leiste braucht bei 1280 px schon 853 von 858 px und
+  bricht mit einem weiteren Knopf zweizeilig um (s. »Layout«). Von der Halle führt das ⚙️
+  in die Optionen. `sync()` bedient deshalb nur `fullBtn` und `optFullBtn`.
+- **Kein Resize nötig:** VAB, Flug und Admin-Cam rufen in JEDEM Bild
+  `setSize(w, h, false)` mit der aktuellen Elementgröße (dieselbe Eigenschaft, die schon
+  die Renderskala trägt). Nur der Windkanal hat einen eigenen `resize`-Zuhörer, und
+  `fullscreenchange` löst ohnehin ein Fenster-`resize` aus.
+- ⚠️ Die Karte weist ausdrücklich darauf hin, dass mehr Bildfläche **mehr zu rechnende
+  Bildpunkte** heißt, und verweist auf 🔎 Auflösung als Ausgleich: 75 % im Vollbild sind
+  immer noch größer und schärfer als 100 % im Fenster. Auf den Schulrechnern ist das
+  genau die Falle (s. Renderskala-Messung).
 
 ### Regler der Kachelkugel (`chunkD` / `chunkK` / `chunkMs`)
 Reine FEINHEITS-Regler: Die Kachelkugel (s. eigener Abschnitt) ersetzt auf JEDER
@@ -3873,7 +3923,7 @@ Wer hier etwas ändert, ändert es dort UND in tutorials.js mit.)
 trägt nur noch Neustart/⚙️/Flug beenden (s. »Knopfleiste im Flug«). Damit ist `KEYMAP` die
 einzige Nachschlagestelle für eine vergessene Taste; sie ist über ⚙️ auch mitten im Flug
 erreichbar. Eine Taste ohne Eintrag dort ist für die AG unauffindbar.
-Space Stufe · T SAS (off/pro/retro/[node]/[tgt]) · P Schirm · **F Fairing – bei EVA am Boden: 🚩 Flagge, ⇧F 📸 Fotomodus** · **N Satellit – am Boden einer FREMDEN Welt: 🛻 Rover absetzen** · G Panele · **Y Landebeine ein/aus** · **O Buchten, ⇧O Objektnamen in der Karte** · **R Booster zünden** · J Booster ab · **L Docken/Autopilot (<200 m), ⇧L 💡 Licht (Scheinwerferring am Schiff · bei EVA die Stirnlampe · am Steuer des Rovers dessen Scheinwerfer)** · **I Modul einbauen** · **C Bellyflop (Starship)** · **V EVA (im All ODER gelandet – zu Fuß: WASD laufen, ↑ hüpfen), ⇧V 🛻 zwischen Schiff und Rover umschalten (W/S fahren, A/D lenken)** · **K Knoten, ⇧K Auto-Knoten (Bordcomputer setzt den Transfer-Knoten selbst)** · **B Experiment – am Steuer des Rovers: 🪨 Bodenprobe** · **M Karte, ⇧M Kartenfilter »nur Ziel«** · U ∞Tank (Sandbox) · **H HUD (4-stufig: alles → Knopfleiste weg → Instrumente weg (Navball/Balken/Crew) → alles weg)** · **⇧F Fotomodus (Bild einfrieren, freie Kamera, [⏎] speichert PNG)** · Esc Pause · ,/. Warp, **⇧. = Zeitsprung zum Knoten/Startfenster** · WASD/QE drehen · ↑↓ Schub · **X Schub aus, ⇧X Vollgas** · **Z = Ziel wählen (IMMER: auf der Rampe das Startfenster, im Flug Station/Tanker/Planeten)**
+Space Stufe · T SAS (off/pro/retro/[node]/[tgt]) · P Schirm · **F Fairing – bei EVA am Boden: 🚩 Flagge, ⇧F 📸 Fotomodus** · **N Satellit – am Boden einer FREMDEN Welt: 🛻 Rover absetzen** · G Panele · **Y Landebeine ein/aus** · **O Buchten, ⇧O Objektnamen in der Karte** · **R Booster zünden** · J Booster ab · **L Docken/Autopilot (<200 m), ⇧L 💡 Licht (Scheinwerferring am Schiff · bei EVA die Stirnlampe · am Steuer des Rovers dessen Scheinwerfer)** · **I Modul einbauen** · **C Bellyflop (Starship)** · **V EVA (im All ODER gelandet – zu Fuß: WASD laufen, ↑ hüpfen), ⇧V 🛻 zwischen Schiff und Rover umschalten (W/S fahren, A/D lenken)** · **K Knoten, ⇧K Auto-Knoten (Bordcomputer setzt den Transfer-Knoten selbst)** · **B Experiment – am Steuer des Rovers: 🪨 Bodenprobe** · **M Karte, ⇧M Kartenfilter »nur Ziel«** · U ∞Tank (Sandbox) · **H HUD (4-stufig: alles → Knopfleiste weg → Instrumente weg (Navball/Balken/Crew) → alles weg)** · **⇧F Fotomodus (Bild einfrieren, freie Kamera, [⏎] speichert PNG)** · **F11 ⛶ Vollbild (s. `Fullscreen`)** · Esc Pause · ,/. Warp, **⇧. = Zeitsprung zum Knoten/Startfenster** · WASD/QE drehen · ↑↓ Schub · **X Schub aus, ⇧X Vollgas** · **Z = Ziel wählen (IMMER: auf der Rampe das Startfenster, im Flug Station/Tanker/Planeten)**
 - ⚠️⚠️ **[Z] war bis August 2026 im Flug VOLLGAS und die Zielwahl brauchte ⇧Z** – »zu
   umständlich und verwirrend« (Simon), weil dieselbe Taste je nach Flugzustand etwas völlig
   anderes tat. Jetzt liegt der Schub komplett auf **[X]** (aus / ⇧ voll) und [Z] ist überall

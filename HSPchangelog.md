@@ -3420,3 +3420,134 @@ Alle 15 Tutorial-Stacks bauen fehlerfrei (`vesselFrom` + `capError`), Aufstieg m
 Gravity Turn ohne Ausnahmen, `reanchorGround` an allen drei Rampen liefert weiterhin
 `mode:"coast"`, Renderskala überlebt einen Neustart (`lmgSettings`), Optionen-Screen
 ohne Fehler.
+
+---
+
+## 2026-09-10 – ⛶ Vollbildmodus
+
+Wunsch Simon: »füg mal bitte einen Vollbildmodus hinzu der aktivierbar ist«.
+Alles in `index.html`, rein additiv – kein bestehendes Verhalten geändert.
+
+### Was es tut
+
+Drei Wege in den Vollbildmodus, alle auf denselben Schalter:
+
+1. Knopf **⛶ Vollbild** im Hauptmenü, oben **links** (oben rechts sitzt schon die Musik).
+2. Eigene Karte **⛶ Vollbild** in den ⚙️ Optionen – damit auch **mitten im Flug**
+   erreichbar (über den ⚙️-Knopf) und aus der Montagehalle heraus.
+3. Taste **[F11]**.
+
+### Neues Modul `Fullscreen` (direkt nach `Settings.load()`)
+
+```js
+const Fullscreen = {
+  el(){ return document.fullscreenElement || document.webkitFullscreenElement || null; },
+  on(){ return !!this.el(); },
+  supported(){ … requestFullscreen || webkitRequestFullscreen, document.fullscreenEnabled },
+  _leftAt: -1e9,
+  justLeft(){ return performance.now() - this._leftAt < 350; },
+  toggle(){ … }, fail(msg){ … }, sync(){ … }, init(){ … }
+};
+Fullscreen.init();
+```
+
+### Die Entscheidungen, die beim Übertragen zählen
+
+⚠️⚠️ **Vollbild geht auf `document.documentElement`, NICHT auf `#flight3d`.**
+HUD, Navball, Booster-PiP und der Lens-Flare-Canvas sind eigene DOM-Elemente NEBEN dem
+3D-Canvas – mit dem Canvas allein wäre der halbe Bildschirm schwarz und sämtliche
+Anzeigen weg. Nebeneffekt und erwünscht: Es wirkt auf **jedem** Bildschirm gleich
+(Menü, Halle, Flug, Karte, Admin-Cam, Windkanal).
+
+⚠️⚠️ **Kein Eintrag in `lmgSettings`, und das ist Absicht.** Ein Browser lässt Vollbild
+ausschließlich aus einer echten Nutzergeste heraus zu. Ein gespeichertes »war letztes
+Mal an« ließe sich beim Laden gar nicht wiederherstellen: Der Aufruf würde still
+abgelehnt und der Knopf zeigte einen Zustand, den es nicht gibt.
+
+⚠️⚠️ **[F11] wird ABGEFANGEN** (`e.preventDefault()`), das Spiel schaltet selbst. Grund
+ist der Zustand, nicht die Optik: Das Browser-eigene Vollbild aus [F11] setzt
+`document.fullscreenElement` **nicht** und meldet auch kein `fullscreenchange` – der
+Knopf im Menü zeigte danach »⛶ Vollbild«, obwohl längst eines läuft.
+⚠️ Verhindern lässt sich [F11] nicht überall (manche Browser/Betriebssysteme greifen
+sie vorher ab). Das ist der freundliche Fehlerfall: Dann macht eben der Browser das
+Vollbild, und das Spiel füllt den Schirm trotzdem – nur die Knopfbeschriftung hinkt.
+
+⚠️⚠️ **`justLeft()` schützt [Esc].** Mit [Esc] verlässt der Browser das Vollbild selbst,
+und **je nach Browser kommt dieselbe Taste zusätzlich im Spiel an** (Firefox liefert sie
+aus, Chrome schluckt sie). Ohne Sperre pausiert also auf dem einen Rechner das Spiel,
+wenn man nur das Vollbild beenden wollte, und auf dem anderen nicht – ein Unterschied,
+den in der AG niemand erklären kann. Zwei Stellen im keydown-Handler von `Flight.init`
+haben deshalb den Zusatz `&& !Fullscreen.justLeft()`:
+
+```js
+if(e.key==="Escape" && !Fullscreen.justLeft()){ this.paused = !this.paused; … }
+// und im Fotomodus-Zweig:
+else if(e.key==="Escape" && !Fullscreen.justLeft()) this.togglePhoto();
+```
+
+Das Fenster ist 350 ms, gesetzt im `fullscreenchange`-Zuhörer, sobald `on()` false wird.
+
+⚠️ **`requestFullscreen()` liefert ein Promise, das WIRKLICH ablehnen kann** – ohne
+Nutzergeste, in einem `<iframe>` ohne `allowfullscreen` oder wenn die Erlaubnis in den
+Browsereinstellungen fehlt. Ohne `catch` bliebe davon nur ein roter Konsolenfehler
+übrig, den in der AG niemand sieht. `fail()` schreibt die Meldung stattdessen in die
+Optionen-Karte und – wenn der Flug-Bildschirm aktiv ist – zusätzlich per
+`Flight.showMsg` auf den Schirm.
+
+⚠️ **Safari braucht die Prefixe** (`webkitRequestFullscreen` / `webkitExitFullscreen` /
+`webkitfullscreenchange`), Mac wie iPad. Ist gar nichts davon da, sperrt `sync()` alle
+Knöpfe (`disabled`) und die Notiz sagt im Klartext, dass dieser Browser kein Vollbild
+kann – statt eines Knopfs, der einfach nichts tut.
+
+⚠️ **Beschriftung nur über `fullscreenchange` nachziehen**, nie im Klick-Handler: Nur so
+stimmt sie auch, wenn der Nutzer per [Esc] oder über den Browser-Hinweis
+(»Zum Beenden Esc drücken«) aussteigt. `renderOptions()` ruft `Fullscreen.sync()`
+zusätzlich am Anfang auf, damit die Karte beim Öffnen der Optionen stimmt.
+
+⚠️ **KEIN Knopf in der Werkzeugleiste der Montagehalle.** `#vabTop` braucht bei 1280 px
+schon 853 von 858 px und bricht mit einem weiteren Knopf zweizeilig um (s. »Layout« in
+CLAUDE.md). Von der Halle aus führt das ⚙️ in die Optionen, und dort steht der Schalter.
+`sync()` bedient deshalb nur `fullBtn` (Menü) und `optFullBtn` (Optionen).
+
+### Kein Resize nötig
+
+Der Zeichenpuffer folgt von selbst: VAB, Flug und Admin-Cam rufen in **jedem** Bild
+`setSize(w, h, false)` mit der aktuellen Elementgröße – dieselbe Eigenschaft, die schon
+die Renderskala trägt. Der Windkanal hat als einziger einen eigenen `resize`-Zuhörer,
+und `fullscreenchange` löst ohnehin ein Fenster-`resize` aus.
+
+### Text in der Tastenbelegung
+
+Neuer Eintrag in `KEYMAP`, Gruppe »Ansicht«, direkt vor `⇧ F`:
+
+```js
+["F11", "<b>⛶ Vollbild</b> ein/aus – das Spiel füllt den ganzen Bildschirm. "+
+        "Beenden mit [F11] oder [Esc]. Derselbe Schalter steht im Hauptmenü "+
+        "und in den ⚙️ Optionen"],
+```
+
+⚠️ Der Kommentar über dem Tastenzuhörer von `Perf` behauptete, F11 gehöre dem Browser
+(»F1 Hilfe, F3 Suchen, … F11 Vollbild, F12 Entwicklerwerkzeuge«) – dort ist F11 jetzt
+aus der Liste genommen und auf `Fullscreen` verwiesen. F2/F4 bleiben unberührt.
+
+### Hinweis in der Optionen-Karte
+
+Die Karte sagt ausdrücklich, dass mehr Bildfläche **mehr zu rechnende Bildpunkte**
+bedeutet, und verweist auf den Regler 🔎 Auflösung als Ausgleich: 75 % im Vollbild sind
+immer noch ein größeres und schärferes Bild als 100 % im Fenster. Genau der Zusammenhang
+ist auf den Schulrechnern die Falle – das Vollbild ist dort ein spürbarer
+Füllraten-Aufschlag (s. Renderskala-Messung vom 8.9.2026).
+
+### Verifiziert
+
+Skript parst (`node --check` über den gesamten Inline-Block), Seite lädt ohne
+Konsolenfehler, `Fullscreen.supported()` true. [F11] erreicht `toggle()` (Zähler im
+Zuhörer). `sync()` im Zustand »an« → beide Knöpfe »⛶ Vollbild aus«, Optionen-Knopf mit
+Klasse `on`, Notiz »Vollbild läuft …«; im Zustand »aus« → »⛶ Vollbild« / »Gerade im
+Fenster.«. `justLeft()` true bei 0 ms, false bei 400 ms. `renderOptions()` läuft
+fehlerfrei. Klick auf den Menüknopf ruft `toggle()` (Sonde im Klick-Pfad).
+
+⚠️ **Ehrliche Grenze der Prüfung:** Der Browser-Bereich der Entwicklungsumgebung
+präsentiert kein echtes Vollbild – die Anfrage bleibt dort unbeantwortet liegen
+(`document.fullscreenElement` bleibt null, kein Fehler). Das eigentliche
+Umschalten muss deshalb einmal in einem normalen Browserfenster gegengeprüft werden.

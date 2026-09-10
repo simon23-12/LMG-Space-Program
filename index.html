@@ -266,6 +266,9 @@ input[type=file]{display:none;}
   <button class="btn" style="font-size:12px;padding:6px 14px;opacity:.7" onclick="resetProgress()">🗑 Fortschritt zurücksetzen</button>
   <input type="file" id="loadFile" accept=".json" onchange="UI.loadGame(this)">
   <button id="musicBtn" class="btn" style="position:absolute;top:14px;right:14px;padding:8px 14px;" onclick="toggleMusic()">🔊 Musik</button>
+  <!-- ⛶ Vollbild: oben LINKS, weil oben rechts schon die Musik sitzt. Derselbe
+       Schalter steht in den ⚙️ Optionen (von dort auch mitten im Flug erreichbar). -->
+  <button id="fullBtn" class="btn" style="position:absolute;top:14px;left:14px;padding:8px 14px;" title="Das Spiel füllt den ganzen Bildschirm – geht auch mit [F11]" onclick="Fullscreen.toggle()">⛶ Vollbild</button>
   <div class="tip">💡 TIPP: 3D-Steuerung – W/S nicken, A/D gieren, Q/E rollen.</div>
   <div class="version">v2.0 · 3D · Leibniz-Montessori-Gymnasium Düsseldorf</div>
 </div>
@@ -289,6 +292,24 @@ input[type=file]{display:none;}
       <span class="val" id="optResVal"></span>
     </label>
     <div class="opt-note" id="optResNote"></div>
+  </div>
+  <div class="opt-card">
+    <h3>⛶ Vollbild</h3>
+    <div class="sub">Das Spiel füllt den ganzen Bildschirm – ohne Adressleiste und
+      Lesezeichen. Auf den Schulrechnern sind das gut 100 Bildpunkte mehr in der Höhe,
+      und der Navball steht nicht mehr halb unter dem Fensterrand.</div>
+    <div class="opt-choice" id="optFull">
+      <button id="optFullBtn" onclick="Fullscreen.toggle()">⛶ Vollbild</button>
+    </div>
+    <div class="opt-note" id="optFullNote2"></div>
+    <div class="opt-note">Geht auch mit <b>[F11]</b> – von überall, auch mitten im Flug.
+      Beenden ebenso mit <b>[F11]</b>, mit <b>[Esc]</b> oder mit demselben Knopf.
+      <br>Der Zustand wird <b>nicht gespeichert</b>: Ein Browser darf ins Vollbild nur
+      auf einen Klick oder Tastendruck hin: Beim Laden der Seite ginge es also gar nicht,
+      und der Knopf würde einen Zustand behaupten, den es nicht gibt.
+      <br>⚠️ Mehr Bildfläche heißt <b>mehr zu rechnende Bildpunkte</b>. Ruckelt es im
+      Vollbild, ist der Regler <b>🔎 Auflösung</b> weiter oben der Ausgleich – 75 % im
+      Vollbild sind immer noch ein größeres und schärferes Bild als 100 % im Fenster.</div>
   </div>
   <div class="opt-card">
     <h3>🔊 Lautstärke</h3>
@@ -810,6 +831,118 @@ const Settings = {
   }
 };
 Settings.load();
+/* =================================================================
+   ⛶ VOLLBILD  (`Fullscreen`)
+   -----------------------------------------------------------------
+   Schaltbar über den Knopf im Hauptmenü, über die ⚙️ Optionen (auch
+   mitten im Flug erreichbar) und über [F11].
+   ⚠️⚠️ Es wird `document.documentElement` in den Vollbildmodus geschickt,
+   NICHT `#flight3d`: Das HUD, der Navball, die Booster-PiP und der
+   Lens-Flare-Canvas sind eigene DOM-Elemente NEBEN dem 3D-Canvas – mit
+   dem Canvas allein wäre der halbe Bildschirm schwarz und alle Anzeigen
+   weg. Aus demselben Grund funktioniert es auf jedem Bildschirm
+   (Menü, Halle, Flug, Karte, Admin-Cam) gleich.
+   ⚠️ Der Zeichenpuffer folgt von selbst – beide Bildschleifen rufen in
+   JEDEM Bild `setSize(w, h, false)` mit der aktuellen Elementgröße
+   (dieselbe Eigenschaft, die schon die Renderskala trägt). Es braucht
+   also KEIN eigenes Resize; nur der Windkanal hat einen eigenen
+   `resize`-Zuhörer, und `fullscreenchange` löst ohnehin ein
+   Fenster-`resize` aus.
+   ⚠️⚠️ NICHT im localStorage gespeichert, und das ist keine
+   Nachlässigkeit: Der Browser lässt Vollbild ausschließlich aus einer
+   ECHTEN Nutzergeste heraus zu (Klick/Taste). Ein „war letztes Mal an“
+   ließe sich beim Laden gar nicht wiederherstellen – der Aufruf würde
+   still abgelehnt, und der Knopf zeigte einen Zustand, den es nicht
+   gibt.
+   ================================================================= */
+const Fullscreen = {
+  /* Safari (Mac wie iPad) kennt bis heute nur die -webkit-Fassung. */
+  el(){ return document.fullscreenElement || document.webkitFullscreenElement || null; },
+  on(){ return !!this.el(); },
+  supported(){
+    const d = document.documentElement;
+    return !!(d.requestFullscreen || d.webkitRequestFullscreen) &&
+           (document.fullscreenEnabled !== false);
+  },
+  /* Zeitpunkt des letzten VERLASSENS – s. `justLeft()`. */
+  _leftAt: -1e9,
+  /* ⚠️ Mit [Esc] verlässt der Browser das Vollbild SELBST, und je nach
+     Browser kommt dieselbe Taste zusätzlich bei uns an: Firefox liefert
+     sie aus, Chrome schluckt sie. Ohne diese Sperre pausiert also je
+     nach Rechner das Spiel, wenn man nur das Vollbild beenden wollte –
+     ein Unterschied, den in der AG niemand erklären kann. */
+  justLeft(){ return performance.now() - this._leftAt < 350; },
+  toggle(){
+    if(this.on()){
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      return;
+    }
+    const d = document.documentElement;
+    const req = d.requestFullscreen || d.webkitRequestFullscreen;
+    if(!req){ this.fail("Dieser Browser kann kein Vollbild."); return; }
+    /* ⚠️ `requestFullscreen` liefert ein Promise, das WIRKLICH ablehnen
+       kann – ohne Nutzergeste, in einem <iframe> ohne `allowfullscreen`
+       oder wenn die Erlaubnis in den Browsereinstellungen fehlt. Ohne
+       `catch` bliebe davon nur ein roter Konsolenfehler übrig, den in der
+       AG niemand sieht; stattdessen kommt eine Meldung auf den Schirm. */
+    try{
+      const p = req.call(d);
+      if(p && p.catch) p.catch(()=>this.fail(
+        "Der Browser hat das Vollbild abgelehnt. Mit <b>[F11]</b> geht es meistens trotzdem."));
+    }catch(e){ this.fail("Vollbild ist hier nicht möglich."); }
+  },
+  fail(msg){
+    if(typeof Flight !== "undefined" && Flight.showMsg &&
+       document.getElementById("flight").classList.contains("active"))
+      Flight.showMsg("⛶ " + msg.replace(/<\/?b>/g, ""), 4);
+    const n = document.getElementById("optFullNote2");
+    if(n) n.innerHTML = '<b style="color:var(--red)">' + msg + "</b>";
+  },
+  /* Beschriftung aller Knöpfe nachziehen. Läuft über `fullscreenchange`,
+     erwischt also auch das Verlassen per [Esc] oder über den
+     Browser-Hinweis („Zum Beenden Esc drücken“). */
+  sync(){
+    const on = this.on(), sup = this.supported();
+    /* ⚠️ KEIN Knopf in der Werkzeugleiste der Montagehalle: `#vabTop` braucht
+       dort bei 1280 px schon 853 von 858 px und bricht mit einem weiteren
+       Knopf zweizeilig um (s. »Layout« in CLAUDE.md). Von der Halle aus führt
+       das ⚙️ in die Optionen, und dort steht der Schalter. */
+    for(const id of ["fullBtn", "optFullBtn"]){
+      const b = document.getElementById(id);
+      if(!b) continue;
+      b.textContent = on ? "⛶ Vollbild aus" : "⛶ Vollbild";
+      b.classList.toggle("on", on);
+      b.disabled = !sup;
+    }
+    const n = document.getElementById("optFullNote2");
+    if(n) n.innerHTML = !sup
+      ? '<b style="color:var(--red)">Dieser Browser erlaubt kein Vollbild.</b>'
+      : (on ? "Vollbild läuft. Beenden mit dem Knopf, mit <b>[F11]</b> oder mit <b>[Esc]</b>."
+            : "Gerade im Fenster.");
+  },
+  init(){
+    for(const ev of ["fullscreenchange", "webkitfullscreenchange"])
+      addEventListener(ev, ()=>{
+        if(!this.on()) this._leftAt = performance.now();
+        this.sync();
+      });
+    /* ⚠️ [F11] ist die Taste, die jeder Mensch für Vollbild im Finger hat –
+       deshalb fangen wir sie ab und schalten SELBST, statt dem Browser sein
+       eigenes Vollbild zu überlassen. Das ist wichtig für den Zustand: Das
+       Browser-Vollbild aus [F11] setzt `document.fullscreenElement` NICHT
+       und meldet auch kein `fullscreenchange` – der Knopf im Menü zeigte
+       danach „Vollbild“, obwohl längst eines läuft.
+       ⚠️ Verhindern lässt sich [F11] nicht überall (manche Browser und
+       Betriebssysteme greifen sie vorher ab). Das ist der freundliche Fall:
+       Dann macht eben der Browser das Vollbild, und das Spiel füllt den
+       Schirm trotzdem. */
+    addEventListener("keydown", e=>{
+      if(e.key === "F11"){ e.preventDefault(); this.toggle(); }
+    });
+    this.sync();
+  }
+};
+Fullscreen.init();
 /* ---------- Tastenbelegung (NUR zum Nachschlagen) ----------------------
    ⚠️ Bewusst READ-ONLY: In der AG sitzen zwei bis drei Kinder an einem
    Rechner, und eine still verstellte Belegung sieht man dem Spiel von außen
@@ -873,6 +1006,9 @@ const KEYMAP = [
     ["Mausrad",     "heran- und herauszoomen"],
     ["H",           "HUD in vier Stufen ausblenden: <b>alles → Knopfleiste weg → "+
                     "Instrumente weg</b> (Navball, Balken, Crew) <b>→ alles weg → wieder alles</b>"],
+    ["F11",         "<b>⛶ Vollbild</b> ein/aus – das Spiel füllt den ganzen Bildschirm. "+
+                    "Beenden mit [F11] oder [Esc]. Derselbe Schalter steht im Hauptmenü "+
+                    "und in den ⚙️ Optionen"],
     ["⇧ F",         "<b>📸 Fotomodus</b>: das Bild friert ein, die Kamera wird frei "+
                     "(WASD schieben, Q/E hoch/runter) und das HUD verschwindet. "+
                     "Mit [⏎] wird das Bild als PNG gespeichert."]
@@ -901,6 +1037,7 @@ function renderKeymap(){
 /* Optionen-Screen zeichnen (Auswahlzustand + Schieberegler-Beschriftung) */
 function renderOptions(){
   renderKeymap();
+  Fullscreen.sync();
   const box = document.getElementById("optGfx");
   if(!box) return;
   box.innerHTML = "";
@@ -14485,7 +14622,7 @@ const Flight = {
         else if(e.key==="Enter" || e.code==="Enter" || e.code==="NumpadEnter"){
           e.preventDefault(); this.savePhoto();
         }
-        else if(e.key==="Escape") this.togglePhoto();
+        else if(e.key==="Escape" && !Fullscreen.justLeft()) this.togglePhoto();
         return;
       }
       // Jede Steuereingabe beendet den Zeitraffer (sonst "Triebwerk reagiert nicht")
@@ -14552,7 +14689,10 @@ const Flight = {
       if((e.key==="x"||e.key==="X") && !this.eva && !this.commDead)
         this.throttle = e.shiftKey ? 1 : 0;
       if((e.key==="z"||e.key==="Z") && !this.eva && !this.commDead) this.cycleTarget();
-      if(e.key==="Escape"){
+      /* ⚠️ `justLeft` fängt den Fall ab, dass [Esc] gerade das VOLLBILD beendet
+         hat (s. `Fullscreen`): Firefox liefert dieselbe Taste zusätzlich hier
+         aus, das Spiel pausierte also nebenbei; Chrome schluckt sie. */
+      if(e.key==="Escape" && !Fullscreen.justLeft()){
         this.paused = !this.paused;
         this.showMsg(this.paused ? "⏸ PAUSE – weiter mit [Esc]" : "▶ Weiter geht's!", this.paused?999:1.5);
       }
@@ -25184,8 +25324,9 @@ const Perf = {
     this.setMode(m);      // auch die 0 anwenden: Panel aus, Messung aus
     /* ⚠️ F2 und F4 sind die einzigen Funktionstasten, die weder Chrome noch
        Firefox noch Edge selbst belegen (F1 Hilfe, F3 Suchen, F5 Neu laden,
-       F6 Adressleiste, F7 Caret, F10 Menü, F11 Vollbild, F12 Entwickler-
-       werkzeuge). Auf Notebooks liegen sie oft hinter der Fn-Taste –
+       F6 Adressleiste, F7 Caret, F10 Menü, F12 Entwicklerwerkzeuge). F11
+       fängt seit September 2026 `Fullscreen` ab und schaltet dort das
+       Vollbild des SPIELS – s. dort, warum nicht das des Browsers. Auf Notebooks liegen sie oft hinter der Fn-Taste –
        deshalb gibt es dieselben zwei Schalter auch in den ⚙️ Optionen. */
     addEventListener("keydown", e=>{
       if(e.key === "F2"){ e.preventDefault(); this.cycle(); }
