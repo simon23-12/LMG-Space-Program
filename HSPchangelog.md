@@ -3551,3 +3551,78 @@ fehlerfrei. Klick auf den Menüknopf ruft `toggle()` (Sonde im Klick-Pfad).
 präsentiert kein echtes Vollbild – die Anfrage bleibt dort unbeantwortet liegen
 (`document.fullscreenElement` bleibt null, kein Fehler). Das eigentliche
 Umschalten muss deshalb einmal in einem normalen Browserfenster gegengeprüft werden.
+
+---
+
+## 2026-09-17 – Startbudget 3500 → 13500 (Wunsch Simon)
+
+Alles in `index.html`.
+
+**Anlass (kein Bug, eine Praxiserfahrung):** »Ich hab ziemlich unterschätzt, wie
+explosionsanfällig die Raketen bei Sechstklässlern sind.« Das Geld-Balancing war
+darauf ausgelegt, dass eine gelandete Rakete voll erstattet wird – ein Crash ist
+aber Totalverlust (`settleCrewAndAssets` erstattet nur den heil gelandeten
+Reststack). Mit 3500 🪙 war nach zwei bis drei missglückten Starts Schluss, und
+wer pleite ist, kann nicht mehr üben – genau das Üben ist aber der Sinn.
+
+### Die Zahlen
+
+Zwei neue Konstanten direkt über `newGame()`, die EINE Quelle für alles:
+
+```js
+const START_FUNDS = 13500;   // frische Karriere
+const START_BONUS = 10000;   // Differenz zum alten Wert, einmalig für Alt-Saves
+```
+
+Angefasste Stellen: `newGame()` (`funds: START_FUNDS`, dazu neu `fundsBoost:true`),
+`migrateGame()` (Notwert `START_FUNDS` statt 3500 + die Gutschrift), der
+Balancing-Kommentar über `PART_COSTS` und der Intro-Text von Flugleiterin Lotte
+(»Dein Startbudget: 🪙 13500«).
+
+### Einmalige Gutschrift für laufende Spielstände
+
+```js
+if(Game.fundsBoost !== true){
+  Game.funds += START_BONUS; Game.fundsBoost = true; autoSave();
+}
+```
+
+Wer vor der Anhebung angefangen hat, bekommt die 10.000 obendrauf – sonst stünde
+ein laufender Spielstand schlechter da als jede frisch angelegte Karriere.
+
+⚠️⚠️ **Das Flag muss an BEIDEN Ladestellen ausdrücklich aus der Datei übernommen
+werden**, sonst kommt die Gutschrift NIE an:
+
+```js
+Game = Object.assign(newGame(), d);
+Game.fundsBoost = d.fundsBoost === true;
+```
+
+Grund: Beide Ladewege (Autosave aus dem localStorage und `UI.loadGame` aus der
+JSON-Datei) mischen den Spielstand per `Object.assign(newGame(), d)` auf ein
+frisches Spiel. Ein Feld, das der ALTE Spielstand gar nicht kennt, wird dabei
+nicht überschrieben – `fundsBoost` behielte also das `true` aus `newGame()`, und
+`migrateGame` hielte den Alt-Save für längst migriert. Wer in HSP eine ähnliche
+Migration baut, tritt in dieselbe Falle, sobald der Marker auch im frischen
+Spiel gesetzt ist.
+
+⚠️ **`autoSave()` direkt nach der Gutschrift** ist ebenfalls Pflicht: Ohne das
+steht das Flag nur im Arbeitsspeicher, und wer die Seite neu lädt, bevor
+irgendetwas anderes gespeichert hat, bekommt die 10.000 bei JEDEM Laden noch
+einmal (gemessen: 2140 → 12140 → 22140 → …). Ein frisches Spiel kommt an dieser
+Stelle nie vorbei (`newGame` setzt das Flag), es entsteht also auch kein
+Spielstand, wo vorher keiner war.
+
+### Verifiziert
+
+| Fall | Ergebnis |
+|---|---|
+| frische Karriere | 🪙 **13500**, `fundsBoost:true`, Intro nennt 13500 |
+| Alt-Autosave mit 2140 🪙 | → **12140**, sofort im localStorage |
+| derselbe Save, 2 weitere Reloads | bleibt **12140** (keine Doppel-Gutschrift) |
+| alte JSON-Datei mit 900 🪙 (`UI.loadGame`) | → **10900** |
+| dieselbe Datei zweimal geladen | bleibt **10900** |
+| neue JSON-Datei mit Flag, 12345 🪙 | unverändert **12345** |
+| `resetProgress()` / `newGame()` | 🪙 **13500** |
+
+Keine Konsolenfehler.
