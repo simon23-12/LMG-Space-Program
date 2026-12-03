@@ -595,6 +595,14 @@ input[type=file]{display:none;}
       <input type="file" id="rocketFile" accept=".json,application/json" style="display:none"
         onchange="if(this.files[0]) VAB.importRockets(this.files[0]); this.value='';">
     </div>
+    <!-- ⚠️ Gesamter Spielstand auch von HIER (Wunsch Simon): »⬇ Als Datei sichern«
+         nimmt nur die Bauplaene mit, und wer in der Halle sitzt, sucht das Speichern
+         hier – nicht im Hauptmenü. Dieselbe Funktion wie dort (UI.saveGame), also
+         Fortschritt + Geld + Kader + Objekte im All + alle Hangar-Raketen in EINER
+         Datei. Bewusst außerhalb von #hangarFiles: gilt für BEIDE Reiter. -->
+    <div style="display:flex;gap:10px;margin-top:10px;">
+      <button class="btn orange" style="flex:1" onclick="UI.saveGame()" title="Lädt EINE Datei mit dem ganzen Fortschritt (Geld, Forschung, Missionen, Crew, Objekte im All) UND allen gespeicherten Raketen herunter – laden geht im Hauptmenü">💾 Gesamten Spielstand sichern</button>
+    </div>
     <div style="display:flex;gap:10px;margin-top:10px;">
       <button class="btn" style="flex:1" onclick="document.getElementById('hangarModal').style.display='none'">Schließen</button>
     </div>
@@ -1949,7 +1957,7 @@ function solarPanels(stack){
   return {deploy, fixed, total: deploy + fixed};
 }
 /* ---------- Preise (Karriere): jedes Bauteil kostet 🪙 ----------
-   Balancing: Startbudget 13500 · erste Rakete ~700 · Missionen zahlen 150+10×🧪 ·
+   Balancing: Startbudget 23500 · erste Rakete ~700 · Missionen zahlen 150+10×🧪 ·
    Nebenverdienste (SIDE_JOBS) einmalig 2×1000 + 2×1500.
    Gelandete Raketen werden voll erstattet – nur Verbrauchtes/Verlorenes kostet. */
 const PART_COSTS = {
@@ -3450,22 +3458,31 @@ function cancelMission(id){
 }
 
 /* ---------- Spielstand ---------- */
-/* ⚠️⚠️ Startbudget (September 2026 von 3500 auf 13500 angehoben, Wunsch Simon):
+/* ⚠️⚠️ Startbudget (September 2026 von 3500 auf 13500, Dezember 2026 auf 23500
+   angehoben, beides Wunsch Simon):
    In der Praxis explodieren die Raketen von Sechstklässler*innen sehr viel
    häufiger als beim Balancing angenommen – und jeder Crash ist ein
    TOTALVERLUST (s. `settleCrewAndAssets`: erstattet wird nur, was heil
    landet). Mit 3500 war nach zwei, drei missglückten Starts Schluss, und wer
    pleite ist, kann nicht mehr üben; genau das Üben ist aber der Sinn.
-   ⚠️ `START_BONUS` ist die DIFFERENZ zum alten Wert und geht in migrateGame
-   einmalig auf laufende Spielstände obendrauf – sonst stünden Alt-Spieler
-   schlechter da als jede frisch angelegte Karriere. Beide Zahlen sind die EINE
-   Quelle (newGame, migrateGame, Intro-Text von Lotte). */
-const START_FUNDS = 13500;
-const START_BONUS = 10000;
+   ⚠️ `FUNDS_BOOSTS` sind die DIFFERENZEN der einzelnen Anhebungen und gehen in
+   migrateGame je EINMAL auf laufende Spielstände obendrauf – sonst stünden
+   Alt-Spieler schlechter da als jede frisch angelegte Karriere. Welche schon
+   gutgeschrieben sind, zählt `Game.fundsLevel` (= Anzahl erledigter Einträge).
+   Neue Anhebung = START_FUNDS erhöhen UND die Differenz hinten anhängen.
+   Beide sind die EINE Quelle (newGame, migrateGame, Intro-Text von Lotte). */
+const START_FUNDS = 23500;
+const FUNDS_BOOSTS = [10000, 10000];   // Sept. 2026 (3500→13500), Dez. 2026 (→23500)
+/* Stufe eines GELADENEN Spielstands: Saves vor Dezember 2026 kennen nur das
+   alte Bool-Flag `fundsBoost` (= erste Anhebung erhalten). */
+function fundsLevelOf(d){
+  if(typeof d.fundsLevel === "number") return d.fundsLevel;
+  return d.fundsBoost === true ? 1 : 0;
+}
 let Game = newGame();
 function newGame(){
   return {science:0, funds:START_FUNDS, unlocked:["start"], done:[], labDone:[], tutsDone:[], sandbox:false,
-    fundsBoost:true,                 // Startgeld-Aufstockung schon drin (s. START_BONUS)
+    fundsLevel:FUNDS_BOOSTS.length,  // alle Startgeld-Aufstockungen schon drin (s. FUNDS_BOOSTS)
     activeMissions:[], design:[],    // Hangar startet leer – selbst bauen!
     introSeen:false,                 // Karriere-Begrüßung vom Bodenteam
     stationMods:[],                  // ausgebaute Module der »Großen Pause«
@@ -3487,18 +3504,20 @@ function migrateGame(){
   /* 🪙 Einmalige Aufstockung für laufende Spielstände: Wer vor der Anhebung
      angefangen hat, bekommt die Differenz gutgeschrieben – und zwar GENAU
      einmal, deshalb das Flag.
-     ⚠️⚠️ Das Flag muss an den beiden Ladestellen AUSDRÜCKLICH aus der Datei
-     übernommen werden (`Game.fundsBoost = d.fundsBoost === true`): Beide
+     ⚠️⚠️ Die Stufe muss an den beiden Ladestellen AUSDRÜCKLICH aus der Datei
+     übernommen werden (`Game.fundsLevel = fundsLevelOf(d)`): Beide
      mischen per `Object.assign(newGame(), d)`, und ein Feld, das der alte
-     Spielstand gar nicht kennt, behielte sonst das `true` aus newGame() – die
-     Gutschrift käme nie an.
+     Spielstand gar nicht kennt, behielte sonst den Höchstwert aus newGame() –
+     die Gutschrift käme nie an.
      ⚠️ Sofort sichern: Sonst steht das Flag nur im Arbeitsspeicher, und wer die
      Seite neu lädt, ohne dass zwischendurch irgendetwas `autoSave()` ausgelöst
      hat, bekommt die 10.000 bei JEDEM Laden noch einmal (gemessen 2140 → 12140
      → 22140 → …). Ein frisches Spiel kommt hier nie vorbei (newGame setzt das
      Flag), es entsteht also auch kein Spielstand, wo vorher keiner war. */
-  if(Game.fundsBoost !== true){
-    Game.funds += START_BONUS; Game.fundsBoost = true; autoSave();
+  if(!(Game.fundsLevel >= FUNDS_BOOSTS.length)){
+    let lvl = Math.max(0, Game.fundsLevel|0);
+    while(lvl < FUNDS_BOOSTS.length) Game.funds += FUNDS_BOOSTS[lvl++];
+    Game.fundsLevel = lvl; delete Game.fundsBoost; autoSave();
   }
   if(!Array.isArray(Game.jobsDone)) Game.jobsDone = [];   // Nebenverdienste (einmalig)
   if(!Array.isArray(Game.satContracts)) Game.satContracts = [];   // 📡 Satelliten-Aufträge
@@ -3621,7 +3640,7 @@ try{
   const d = JSON.parse(localStorage.getItem("lmgAutoSave"));
   if(d && Array.isArray(d.unlocked)){
     Game = Object.assign(newGame(), d);
-    Game.fundsBoost = d.fundsBoost === true;   // s. migrateGame (Startgeld-Aufstockung)
+    Game.fundsLevel = fundsLevelOf(d);   // s. migrateGame (Startgeld-Aufstockung)
   }
 }catch(e){}
 migrateGame();
@@ -3789,7 +3808,7 @@ const UI = {
         const rockets = d.rockets;
         delete d.rockets;
         Game = Object.assign(newGame(), d);
-        Game.fundsBoost = d.fundsBoost === true;   // s. migrateGame (Startgeld-Aufstockung)
+        Game.fundsLevel = fundsLevelOf(d);   // s. migrateGame (Startgeld-Aufstockung)
         migrateGame();
         VAB.stack = [...Game.design];
         const {neu, akt} = VAB.mergeRockets(rockets);
@@ -3813,7 +3832,7 @@ const INTRO_PAGES = [
      Raumfahrtprogramm funktioniert. Versprochen, es lohnt sich!`},
   {face:"🪙", title:"Das liebe Geld", text:
     `Raketen wachsen leider nicht auf Bäumen: <b>Jedes Bauteil kostet 🪙</b>.
-     Dein Startbudget: <b>🪙 13500</b>.<br><br>
+     Dein Startbudget: <b>🪙 ${START_FUNDS}</b>.<br><br>
      Die gute Nachricht: Landet deine Rakete <b>sicher auf Leibniz</b>, bergen wir sie
      und du bekommst den <b>vollen Restwert zurück</b>! 💰<br><br>
      Die schlechte: Was <b>crasht</b> 💥 oder <b>im All zurückbleibt</b> 🛰, ist futsch.

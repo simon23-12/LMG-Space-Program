@@ -3626,3 +3626,66 @@ Spielstand, wo vorher keiner war.
 | `resetProgress()` / `newGame()` | 🪙 **13500** |
 
 Keine Konsolenfehler.
+
+---
+
+## 🪙 Startbudget nochmal +10.000: 13500 → 23500 (Dezember 2026)
+
+**Anlass:** wie oben – die Schüler*innen gehen in der Karriere immer noch zu schnell
+pleite (Wunsch Simon). Frische Karriere UND geladene Spielstände bekommen 10.000 mehr.
+
+### Umbau: Bool-Flag → Stufenzähler
+
+Das Bool `fundsBoost` reicht für eine zweite Anhebung nicht (Saves mit `true` haben
+die erste schon, aber nicht die zweite). Ersetzt durch:
+
+```js
+const START_FUNDS = 23500;
+const FUNDS_BOOSTS = [10000, 10000];   // Differenzen der Anhebungen, in Reihenfolge
+function fundsLevelOf(d){              // alte Saves: Bool fundsBoost = Stufe 1
+  if(typeof d.fundsLevel === "number") return d.fundsLevel;
+  return d.fundsBoost === true ? 1 : 0;
+}
+// newGame():  fundsLevel: FUNDS_BOOSTS.length   (statt fundsBoost:true)
+// migrateGame():
+if(!(Game.fundsLevel >= FUNDS_BOOSTS.length)){
+  let lvl = Math.max(0, Game.fundsLevel|0);
+  while(lvl < FUNDS_BOOSTS.length) Game.funds += FUNDS_BOOSTS[lvl++];
+  Game.fundsLevel = lvl; delete Game.fundsBoost; autoSave();
+}
+// beide Ladestellen:  Game.fundsLevel = fundsLevelOf(d);
+```
+
+Die Falle von oben gilt unverändert (Stufe ausdrücklich aus der Datei übernehmen,
+sonst behält `Object.assign(newGame(), d)` den Höchstwert und nichts wird
+gutgeschrieben; `autoSave()` direkt danach). Der Intro-Text von Lotte liest die Zahl
+jetzt aus `${START_FUNDS}` statt sie hart zu nennen. Für HSP (Stand 7.8.2026 =
+3500 🪙, kein Flag): Ein Save ohne Marker bekommt hier beide Stufen = +20.000.
+
+### Verifiziert
+
+| Fall | Ergebnis |
+|---|---|
+| frische Karriere | 🪙 **23500**, `fundsLevel:2`, Intro nennt 23500 |
+| Save ohne Flag, 2140 🪙 | → **22140**, erneutes Laden bleibt 22140 |
+| Save mit `fundsBoost:true`, 2140 🪙 | → **12140**, erneutes Laden bleibt 12140 |
+| Save mit `fundsLevel:2`, 2140 🪙 | unverändert **2140** |
+
+Keine Konsolenfehler.
+
+---
+
+## 💾 Gesamten Spielstand auch aus dem Hangar sichern (Dezember 2026)
+
+**Anlass (Wunsch Simon):** Im 📂-Hangar-Modal sicherte »⬇ Als Datei sichern« nur die
+Bauplaene; wer in der Halle sitzt, sucht dort aber auch den ganzen Spielstand.
+Neue Zeile über »Schließen«, außerhalb von `#hangarFiles` (also in beiden Reitern
+sichtbar):
+
+```html
+<button class="btn orange" style="flex:1" onclick="UI.saveGame()">💾 Gesamten Spielstand sichern</button>
+```
+
+Keine neue Logik – exakt dieselbe Funktion wie der Knopf im Hauptmenü (Fortschritt +
+Hangar-Raketen in einer Datei, mit der Rückmeldung, was drinsteckt). Verifiziert:
+Download `lmg-space-program-spielstand.json`, Rückmeldung erscheint, keine Fehler.
