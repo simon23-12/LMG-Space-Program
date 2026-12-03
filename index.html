@@ -1709,7 +1709,13 @@ const PARTS = {
      LEIBNIZ-Orbit ist – und aus dem Missionstext ging nicht hervor, welcher
      Satellit überhaupt gemeint war (Bug-Report Simon). Ein Teil ganz OHNE
      Sonderwunsch beantwortet die Frage »welchen denn?« von selbst. */
-  satStd: {name:"Satellit »Lorenz«",         type:"sat", mass:190, w:8,h:6, tech:"payload",
+  /* ⚠️ Tech `surv` statt `payload` (Dezember 2026, Wunsch Simon): Der
+     Allzweck-Satellit ist die Antwort auf »Erster Satellit« (sat1), und das
+     soll früh im Baum machbar sein – nicht erst nach Flüssigtriebwerke II +
+     Satellitentechnik. Er ist ein fertiges Komplettteil (eigene Batterie,
+     Solarflügel, Antenne), braucht also nichts aus `payload`. Die
+     Spezial-Satelliten bleiben dort. */
+  satStd: {name:"Satellit »Lorenz«",         type:"sat", mass:190, w:8,h:6, tech:"surv",
            info:"Der Allzweck-Satellit: Funkschüssel, Batterie, Solarflügel – mehr braucht es nicht. Er stellt KEINE Bedingung an die Bahn und ist damit immer dann der richtige, wenn eine Mission einfach nur »einen Satelliten« verlangt. Mit [N] dort aussetzen, wo die Mission ihn haben will."},
   /* ⚠️⚠️ NAVIGATION HAT IHREN EIGENEN SATELLITEN (August 2026, Wunsch Simon:
      »die GPS-Konstellation sollte nicht der Lorenz-Sat sein – diese Technik ist
@@ -3147,7 +3153,7 @@ const TECH = [
   {id:"basic",     name:"Feststoffraketen",       cost:10,  req:["start"],              desc:"Booster und Flossen für stabile Starts."},
   {id:"struct",    name:"Strukturbau",            cost:12,  req:["start"],              desc:"Stufentrennung – der Schlüssel zu großen Raketen."},
   {id:"propI",     name:"Flüssigtriebwerke I",    cost:10,  req:["start"],              desc:"Der »Ochse«: ein kräftiges Meereshöhen-Triebwerk für die ERSTE Stufe. Endlich hebt eine Rakete auch ohne Feststoffbooster ab – und man kann sie dabei drosseln und wieder abstellen."},
-  {id:"surv",      name:"Überleben & Forschung",  cost:18,  req:["basic"],              desc:"Hitzeschild für die Rückkehr, Labor für die Wissenschaft – dazu Solarpanele & Servicebucht S, damit im Orbit nicht der Strom ausgeht."},
+  {id:"surv",      name:"Überleben & Forschung",  cost:18,  req:["basic"],              desc:"Hitzeschild für die Rückkehr, Labor für die Wissenschaft – dazu Solarpanele & Servicebucht S, damit im Orbit nicht der Strom ausgeht. Und dein erster Satellit: »Lorenz«!"},
   {id:"crewed",    name:"Bemannte Raumfahrt",     cost:25,  req:["surv"],               desc:"Lebenserhaltung & Sitze: Jetzt fliegen echte Pilot*innen mit!"},
   {id:"advProp",   name:"Flüssigtriebwerke II",   cost:30,  req:["basic","struct","propI"], desc:"Effiziente Vakuum-Triebwerke und mittlere Tanks."},
   {id:"payload",   name:"Satellitentechnik",      cost:45,  req:["advProp"],            desc:"Sondenkerne, Batterien, Fairings, Servicebucht M – und die 📡 Satelliten-Aufträge!"},

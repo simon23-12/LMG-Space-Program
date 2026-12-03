@@ -3689,3 +3689,17 @@ sichtbar):
 Keine neue Logik – exakt dieselbe Funktion wie der Knopf im Hauptmenü (Fortschritt +
 Hangar-Raketen in einer Datei, mit der Rückmeldung, was drinsteckt). Verifiziert:
 Download `lmg-space-program-spielstand.json`, Rückmeldung erscheint, keine Fehler.
+
+---
+
+## 🛰️ Satellit »Lorenz« schon mit »Überleben & Forschung« (Dezember 2026)
+
+**Wunsch Simon:** Der Allzweck-Satellit (`satStd`) soll früher im Tech-Baum kommen.
+Änderung: `PARTS.satStd.tech` von `"payload"` (Satellitentechnik, 45 🧪, braucht
+Flüssigtriebwerke II) auf `"surv"` (Überleben & Forschung, 18 🧪, braucht nur
+`basic`). Beschreibung von `surv` endet jetzt mit »Und dein erster Satellit: »Lorenz«!«.
+
+Begründung: »Lorenz« ist die Antwort auf die Mission »Erster Satellit« (`sat1`) und
+ist ein Komplettteil mit eigener Batterie, Solarflügeln und Antenne, braucht also
+nichts aus `payload`. Spezial-Satelliten (Wetter, Kommerz, Navi …) bleiben, wo sie sind.
+Verifiziert: mit `unlocked = [start, basic, surv]` ist `satStd` freigeschaltet.
