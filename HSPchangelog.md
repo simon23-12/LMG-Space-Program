@@ -3703,3 +3703,13 @@ Begründung: »Lorenz« ist die Antwort auf die Mission »Erster Satellit« (`sa
 ist ein Komplettteil mit eigener Batterie, Solarflügeln und Antenne, braucht also
 nichts aus `payload`. Spezial-Satelliten (Wetter, Kommerz, Navi …) bleiben, wo sie sind.
 Verifiziert: mit `unlocked = [start, basic, surv]` ist `satStd` freigeschaltet.
+
+---
+
+## 🛰️ Sondenbus »Teller« ebenfalls mit »Überleben & Forschung« (Dezember 2026)
+
+**Wunsch Simon:** Folgeänderung zum »Lorenz«-Eintrag oben. Der Satellit war früh
+freigeschaltet, aber der Sondenbus, auf den man ihn an der Rakete setzt, hing noch an
+`payload`. Änderung: `PARTS.probeS.tech` von `"payload"` auf `"surv"`; `surv`-Beschreibung
+nennt jetzt »Lorenz« samt Sondenbus »Teller« als Träger. Sondenkern `probe`, Batterie,
+Buchten und Fairing bleiben bei `payload`.

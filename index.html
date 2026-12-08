@@ -1600,7 +1600,10 @@ const CATS = [
 const PARTS = {
   probePod:{name:"Sondenkapsel »Fernblick«",  type:"probe", mass:400,  w:10,h:10, tech:"start", charge:200,
             info:"Ferngesteuerte Kapsel – fliegt unbemannt. Braucht Strom (0,25 ⚡/s)! Interne Batterie: 200 ⚡."},
-  probeS: {name:"Sondenbus »Teller«",         type:"probe", mass:120,  w:9,h:3,   tech:"payload", charge:120,
+  /* ⚠️ Tech `surv` statt `payload` (Dezember 2026, Wunsch Simon): Seit »Lorenz«
+     an `surv` hängt, braucht er auch einen Träger, auf den man ihn setzen kann –
+     der »Teller« ist genau dafür gebaut (Ø 9 wie der Satellit, [N] stößt ab). */
+  probeS: {name:"Sondenbus »Teller«",         type:"probe", mass:120,  w:9,h:3,   tech:"surv", charge:120,
             info:"Flache, runde Mini-Steuereinheit für Satellitenstarts: Satellit obendrauf bauen, im Zielorbit mit [N] abstoßen – wie in echt! Braucht Strom (0,25 ⚡/s)."},
   pod:    {name:"Kommandokapsel »Leibniz I«", type:"pod", mass:800,  w:10,h:14, tech:"crewed", charge:150, info:"Sitz für eine mutige Pilotin / einen mutigen Piloten. Ø 10 – passt auf S-Tanks. Interne Batterie: 150 ⚡."},
   /* ⚠️ »Leibniz II« ist die M-Klasse: Ø 11, drei Sitze – und mit 2,4 t so schwer,
@@ -3153,7 +3156,7 @@ const TECH = [
   {id:"basic",     name:"Feststoffraketen",       cost:10,  req:["start"],              desc:"Booster und Flossen für stabile Starts."},
   {id:"struct",    name:"Strukturbau",            cost:12,  req:["start"],              desc:"Stufentrennung – der Schlüssel zu großen Raketen."},
   {id:"propI",     name:"Flüssigtriebwerke I",    cost:10,  req:["start"],              desc:"Der »Ochse«: ein kräftiges Meereshöhen-Triebwerk für die ERSTE Stufe. Endlich hebt eine Rakete auch ohne Feststoffbooster ab – und man kann sie dabei drosseln und wieder abstellen."},
-  {id:"surv",      name:"Überleben & Forschung",  cost:18,  req:["basic"],              desc:"Hitzeschild für die Rückkehr, Labor für die Wissenschaft – dazu Solarpanele & Servicebucht S, damit im Orbit nicht der Strom ausgeht. Und dein erster Satellit: »Lorenz«!"},
+  {id:"surv",      name:"Überleben & Forschung",  cost:18,  req:["basic"],              desc:"Hitzeschild für die Rückkehr, Labor für die Wissenschaft – dazu Solarpanele & Servicebucht S, damit im Orbit nicht der Strom ausgeht. Und dein erster Satellit: »Lorenz« samt Sondenbus »Teller« als Träger!"},
   {id:"crewed",    name:"Bemannte Raumfahrt",     cost:25,  req:["surv"],               desc:"Lebenserhaltung & Sitze: Jetzt fliegen echte Pilot*innen mit!"},
   {id:"advProp",   name:"Flüssigtriebwerke II",   cost:30,  req:["basic","struct","propI"], desc:"Effiziente Vakuum-Triebwerke und mittlere Tanks."},
   {id:"payload",   name:"Satellitentechnik",      cost:45,  req:["advProp"],            desc:"Sondenkerne, Batterien, Fairings, Servicebucht M – und die 📡 Satelliten-Aufträge!"},
